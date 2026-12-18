@@ -72,11 +72,19 @@ test('a sketch renders to a 9:16 MP4 with sound; with no voice it is refused, no
 });
 
 test('the voice sits far above the music and the background sound, whatever loudness they arrive at', async () => {
-  const { VOICE_LUFS, MUSIC_LUFS, AMBIENT_LUFS, voiceFilter, musicFilter } = await import('../server/sketch.js');
+  const { VOICE_LUFS, MUSIC_LUFS, AMBIENT_LUFS, voiceFilter, quietFilter } = await import('../server/sketch.js');
+  const { gainFor, readLufs } = await import('../server/loudness.js');
   assert.ok(VOICE_LUFS - MUSIC_LUFS >= 18, 'music at least 18 LU under the voice');
   assert.ok(MUSIC_LUFS > AMBIENT_LUFS, 'background sound under the music');
-  assert.match(voiceFilter, /loudnorm=I=-16/);
-  assert.match(musicFilter, /loudnorm=I=-24.*volume=-12dB/);
+  // A quiet voice is turned up, loud music turned down, by a plain volume change
+  assert.equal(gainFor(-34.7, VOICE_LUFS), 18.7);
+  assert.equal(gainFor(-13.6, MUSIC_LUFS), -22.4);
+  assert.equal(gainFor(null, VOICE_LUFS, 6), 6, 'a sound that cannot be measured gets a safe default');
+  assert.equal(readLufs('Summary:\n  Integrated loudness:\n    I:         -17.4 LUFS\n'), -17.4);
+  assert.equal(readLufs('nothing here'), null);
+  // loudnorm left a hole in the sound of a posted reel: it must not come back
+  assert.doesNotMatch(voiceFilter(18.7) + quietFilter(-22.4), /loudnorm/);
+  assert.match(voiceFilter(18.7), /^volume=18.7dB/);
 });
 
 test('stray web code in a script is never spoken or shown', async () => {
