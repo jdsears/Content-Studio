@@ -380,3 +380,41 @@ export function findMatchingPost(posts, { publerPostId, text, accountId, around,
     return true;
   }) || null;
 }
+
+// ============ FOLLOWERS ============
+
+/**
+ * The newest follower count in whatever shape Publer sends a chart: a number,
+ * an object with a latest/last value, or a series of points. Pure. Null if none.
+ */
+export function readFollowerCount(chart) {
+  if (chart === null || chart === undefined) return null;
+  if (typeof chart === 'number') return Number.isFinite(chart) ? chart : null;
+  if (Array.isArray(chart)) {
+    for (let i = chart.length - 1; i >= 0; i--) {
+      const n = readFollowerCount(chart[i]);
+      if (n !== null) return n;
+    }
+    return null;
+  }
+  if (typeof chart === 'object') {
+    for (const key of ['latest', 'last_value', 'value', 'total', 'count']) {
+      const n = Number(chart[key]);
+      if (chart[key] !== null && chart[key] !== undefined && chart[key] !== '' && Number.isFinite(n)) return n;
+    }
+    for (const key of ['summary', 'series', 'data', 'values', 'points', 'followers']) {
+      const n = readFollowerCount(chart[key]);
+      if (n !== null) return n;
+    }
+  }
+  return null;
+}
+
+// Followers of one account now and at the end of the period before. Needs the key's Analytics permission.
+export async function getFollowers(apiKey, publerWorkspaceId, accountId, { from, to }) {
+  const data = await request(apiKey, `/analytics/${encodeURIComponent(accountId)}/chart_data`, {
+    workspaceId: publerWorkspaceId,
+    query: { chart_ids: ['followers'], from, to },
+  });
+  return { now: readFollowerCount(data?.current?.followers ?? data?.current), before: readFollowerCount(data?.previous?.followers ?? data?.previous) };
+}

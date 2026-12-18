@@ -410,7 +410,7 @@ app.use(express.static(join(__dirname, 'dist')));
 const PUBLIC_API_PATHS = new Set(['/health', '/auth/login', '/auth/logout', '/auth/me']);
 
 function isWorkspaceKeyPath(path) {
-  return path === '/posts' || path.startsWith('/posts/') || path.startsWith('/v1/') || path === '/videos' || path === '/footage';
+  return path === '/posts' || path.startsWith('/posts/') || path.startsWith('/v1/') || path === '/videos' || path === '/footage' || path === '/followers';
 }
 
 // A rendered video, by its long random id, so a browser or Publer can play it
@@ -1489,6 +1489,34 @@ app.post('/api/videos', async (req, res) => {
     });
   } catch (error) {
     if (!error.status || error.status >= 500) console.error('[videos] Render failed:', error.message);
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+// Followers on each channel now and a week ago, for Touchline HQ (Marcus's review and John's morning email).
+// Kept for six hours: Publer gathers these about once a day.
+let followersCache = { at: 0, workspaceId: null, value: null };
+app.get('/api/followers', async (req, res) => {
+  try {
+    if (followersCache.value && followersCache.workspaceId === req.workspace.id && Date.now() - followersCache.at < 6 * 3600e3) return res.json(followersCache.value);
+    const secrets = await getWorkspaceSecrets(req.workspace.id);
+    if (!secrets.publer_api_key) return res.status(503).json({ error: 'No Publer key for this workspace' });
+    const publerWorkspaceId = await publer.getPublerWorkspaceId(secrets.publer_api_key);
+    const day = (offset) => new Date(Date.now() - offset * 864e5).toISOString().slice(0, 10);
+    const channels = [];
+    for (const platform of ['instagram', 'facebook', 'tiktok', 'linkedin']) {
+      try {
+        const accountId = await publer.resolveAccountId(secrets.publer_api_key, publerWorkspaceId, platform, secrets.platform_accounts?.[platform]);
+        if (!accountId) { channels.push({ platform, followers: null, weekAgo: null, note: 'no account connected' }); continue; }
+        const counts = await publer.getFollowers(secrets.publer_api_key, publerWorkspaceId, accountId, { from: day(7), to: day(0) });
+        channels.push({ platform, followers: counts.now, weekAgo: counts.before });
+      } catch (error) {
+        channels.push({ platform, followers: null, weekAgo: null, note: error.message.slice(0, 160) });
+      }
+    }
+    followersCache = { at: Date.now(), workspaceId: req.workspace.id, value: { channels, asOf: new Date().toISOString() } };
+    res.json(followersCache.value);
+  } catch (error) {
     res.status(error.status || 500).json({ error: error.message });
   }
 });
