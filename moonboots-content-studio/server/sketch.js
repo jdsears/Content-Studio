@@ -32,7 +32,7 @@ export const voiceFilter = `loudnorm=I=${VOICE_LUFS}:TP=-1.5:LRA=11`;
 // (levelled first, then turned down: loudnorm itself can't aim that low)
 export const musicFilter = `loudnorm=I=-24:TP=-2:LRA=7,volume=${MUSIC_LUFS + 24}dB`;
 
-const tidy = text => String(text || '').replace(/\s+/g, ' ').trim();
+const tidy = text => String(text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** Check a sketch. Pure. Returns the cleaned spec or throws. */
 export function validateSketch({ platform = 'instagram', title, scenes, signoff, music, voice } = {}) {

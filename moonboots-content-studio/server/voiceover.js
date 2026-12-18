@@ -64,7 +64,11 @@ export function segmentTimes(segments, alignment) {
 /**
  * Speak the segments as one take. Returns { audio (MP3 Buffer), times: [{ start, end }], durationSec }.
  */
-export async function speak(segments, { fetchImpl = fetch, env = process.env, voice: wanted = null } = {}) {
+/** Web code such as "</br>" sometimes strays into a script; it must never be read aloud. */
+export const plainWords = text => String(text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
+export async function speak(spoken, { fetchImpl = fetch, env = process.env, voice: wanted = null } = {}) {
+  const segments = (spoken || []).map(plainWords);
   if (!voiceConfigured(env)) throw new VoiceError('Voiceover is not set up (ELEVENLABS_API_KEY)', 503);
   // ELEVENLABS_VOICE_ID, if set, is the only voice; otherwise the one asked for, or one picked from the words
   const voiceName = env.ELEVENLABS_VOICE_ID ? 'custom' : (VOICES[wanted] ? wanted : pickVoice(segments.join(' ')));
