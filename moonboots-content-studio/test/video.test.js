@@ -396,3 +396,25 @@ test('two voices, Laura and Aaron: a clip can ask for one, and otherwise the wor
   assert.equal(validateSpec({ lines: LINES, screenUrl: SCREEN, voice: 'aaron' }).voice, 'aaron');
   assert.equal(validateSpec({ lines: LINES, screenUrl: SCREEN, voice: 'nobody' }).voice, null);
 });
+
+test('the first frame of a clip already shows its first line, so the cover is never blank', async t => {
+  assert.ok(timeline(3).lines[0] < 0, 'silent clips');
+  assert.ok(voicedTimeline([{ start: 0.4, end: 1 }, { start: 1.5, end: 3 }, { start: 3.5, end: 5 }, { start: 5.5, end: 7 }]).lines[0] < 0, 'spoken clips');
+  if (!(await ffmpegAvailable())) return t.skip('ffmpeg not installed');
+  const clip = await renderClip({ platform: 'instagram', lines: LINES, screenUrl: SCREEN }, { fetchImage: async () => phoneScreen(), voiceReady: false });
+  const frame = spawnSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-frames:v', '1', '-vf', 'crop=1080:500:0:330,scale=108:50,format=gray', '-f', 'rawvideo', '-'], { input: clip.buffer, maxBuffer: 1e7 });
+  if (frame.status !== 0) return t.skip('ffmpeg cannot read from a pipe here');
+  const bright = [...frame.stdout].filter(v => v > 150).length;
+  assert.ok(bright > 40, `white text in the first frame (${bright} bright pixels)`);
+});
+
+test('a sketch is labelled as AI-generated on every channel; a product clip is not', async () => {
+  const sketch = await videos.put('touchline', Buffer.from('fake sketch'), { platform: 'instagram', kind: 'sketch', width: 1080, height: 1920 });
+  await service.createScheduledPost(workspace, { platform: 'facebook', content: 'Forty cones on Friday. A sketch for Facebook.', videoId: sketch.id, source: 'marcus-cmo' });
+  assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].accounts[0].ai_generated, true);
+  await service.createScheduledPost(workspace, { platform: 'tiktok', content: 'Forty cones on Friday. A sketch for TikTok.', videoId: sketch.id, source: 'marcus-cmo' });
+  assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].accounts[0].ai_generated, true);
+  const demo = await videos.put('touchline', Buffer.from('fake demo'), { platform: 'instagram', width: 1080, height: 1920 });
+  await service.createScheduledPost(workspace, { platform: 'facebook', content: 'Match day mode, a real product screen.', videoId: demo.id, source: 'marcus-cmo' });
+  assert.equal('ai_generated' in fake.state.scheduleCalls.at(-1).bulk.posts[0].accounts[0], false);
+});

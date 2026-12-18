@@ -290,7 +290,7 @@ export function createPostService({ store, getWorkspaceById, getWorkspaceSecrets
     const attempt = { attempts: (post.attempts || 0) + 1, last_attempt_at: nowIso() };
 
     // Get everything ready. Nothing has reached Publer yet, so failures here can be retried.
-    let ctx, accountId, mediaId, mediaType = 'photo', text, tall = false;
+    let ctx, accountId, mediaId, mediaType = 'photo', text, tall = false, aiGenerated = false;
     try {
       const workspace = await getWorkspaceById(post.workspace_id);
       if (!workspace) throw new PostError('Workspace not found', 404);
@@ -305,6 +305,8 @@ export function createPostService({ store, getWorkspaceById, getWorkspaceSecrets
         // A clip made in the shape of a reel (for Instagram) is a reel wherever it is posted
         const made = await videos.meta(post.video_id).catch(() => null);
         tall = made?.height ? made.height > made.width * 1.5 : made?.platform === 'instagram';
+        // A sketch is cut from AI-generated footage, and Instagram, Facebook and TikTok require that to be labelled
+        aiGenerated = made?.kind === 'sketch';
       } else {
         mediaId = await publer.uploadMedia(ctx.apiKey, ctx.publerWorkspaceId, await imageFor(post));
       }
@@ -320,7 +322,7 @@ export function createPostService({ store, getWorkspaceById, getWorkspaceSecrets
     let sent;
     try {
       sent = await publer.schedulePost(ctx.apiKey, ctx.publerWorkspaceId, {
-        accountId, platform: post.platform, text, mediaId, mediaType, scheduledAt: post.scheduled_for, tall,
+        accountId, platform: post.platform, text, mediaId, mediaType, scheduledAt: post.scheduled_for, tall, aiGenerated,
       });
     } catch (error) {
       return recordFailure(post, attempt, error);

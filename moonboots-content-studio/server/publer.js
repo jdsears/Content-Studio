@@ -262,7 +262,7 @@ export async function uploadVideo(apiKey, publerWorkspaceId, buffer) {
 // ============ POSTS ============
 
 // Schedule one post on one account. Publer needs a time in the future.
-export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platform, text, mediaId, mediaType = 'photo', scheduledAt, tall = false }) {
+export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platform, text, mediaId, mediaType = 'photo', scheduledAt, tall = false, aiGenerated = false }) {
   const network = PLATFORM_TO_NETWORK[platform] || platform;
   const earliest = Date.now() + 60 * 1000;
   const when = new Date(Math.max(new Date(scheduledAt || 0).getTime() || 0, earliest)).toISOString();
@@ -283,7 +283,8 @@ export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platf
     body: {
       bulk: {
         state: 'scheduled',
-        posts: [{ networks: { [network]: networkContent }, accounts: [{ id: accountId, scheduled_at: when }] }],
+        // ai_generated makes the network show its own "made with AI" label (it only works here, on the account entry)
+        posts: [{ networks: { [network]: networkContent }, accounts: [{ id: accountId, scheduled_at: when, ...(aiGenerated ? { ai_generated: true } : {}) }] }],
       },
     },
   });

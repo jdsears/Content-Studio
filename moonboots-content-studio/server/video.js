@@ -51,6 +51,8 @@ export function ffmpegAvailable() {
   });
 }
 
+// Before the clip starts, so the first line has finished arriving by frame one
+const FIRST_LINE_AT = -1;
 const easeOut = t => 1 - Math.pow(1 - Math.min(Math.max(t, 0), 1), 3);
 const clamp01 = t => Math.min(Math.max(t, 0), 1);
 
@@ -82,7 +84,9 @@ export function validateSpec({ platform = 'facebook', lines, screenUrl, cta, nar
 /** The clip's timeline in seconds, from the number of lines. Pure. */
 export function timeline(lineCount) {
   const lineStep = 1.5;
-  const lines = Array.from({ length: lineCount }, (_, i) => 0.35 + i * lineStep);
+  // The first line is already on screen in the very first frame: that frame is the
+  // cover TikTok and Instagram show in a profile grid, and an empty one looks broken
+  const lines = Array.from({ length: lineCount }, (_, i) => (i === 0 ? FIRST_LINE_AT : 0.35 + i * lineStep));
   const screen = lines[lineCount - 1] + 1.2;
   const end = screen + 3.4;
   return { lines, screen, end, total: end + 2.4 };
@@ -95,7 +99,7 @@ export function timeline(lineCount) {
 export function voicedTimeline(times) {
   const lineCount = times.length - 2;
   const lead = 0.15; // words land a beat before they are heard
-  const lines = times.slice(0, lineCount).map((t, i) => Math.max(0.2 + i * 0.4, t.start - lead));
+  const lines = times.slice(0, lineCount).map((t, i) => (i === 0 ? FIRST_LINE_AT : Math.max(0.2 + i * 0.4, t.start - lead)));
   const screen = Math.max(lines[lineCount - 1] + 0.8, times[lineCount].start - lead);
   const end = Math.max(screen + 2, times[lineCount + 1].start - 0.25);
   return { lines, screen, end, total: Math.max(end + 2.2, times[lineCount + 1].end + 1) };
@@ -206,7 +210,7 @@ function frameSvg({ width, height, t, plan, layout, cta }) {
     + `<rect x="0" y="${height * 0.45}" width="${width}" height="${height * 0.55}" fill="url(#g)"/>`);
 
   // Brand row, fading in
-  const brandOpacity = easeOut(t / 0.4);
+  const brandOpacity = 1; // there from the first frame, like the first line
   parts.push(`<g opacity="${brandOpacity.toFixed(3)}"><g transform="translate(${pad} 92) scale(1.45)">${touchlineMarkSvg(white)}</g>`
     + textPath(regular, 'Touchline', pad + 108, 138, 44, white) + '</g>');
   if (layout.tall) parts[parts.length - 1] = `<g transform="translate(0 150)">${parts[parts.length - 1]}</g>`;
