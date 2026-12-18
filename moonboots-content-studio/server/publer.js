@@ -262,20 +262,28 @@ export async function uploadVideo(apiKey, publerWorkspaceId, buffer) {
 // ============ POSTS ============
 
 // Schedule one post on one account. Publer needs a time in the future.
-export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platform, text, mediaId, mediaType = 'photo', scheduledAt, tall = false, aiGenerated = false }) {
+export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platform, text, mediaId, mediaType = 'photo', scheduledAt, tall = false, aiGenerated = false, mediaIds = null, title = null }) {
   const network = PLATFORM_TO_NETWORK[platform] || platform;
   const earliest = Date.now() + 60 * 1000;
   const when = new Date(Math.max(new Date(scheduledAt || 0).getTime() || 0, earliest)).toISOString();
 
   const kind = mediaType === 'video' ? 'video' : 'photo';
-  const networkContent = { type: mediaId ? kind : 'status', text };
-  if (mediaId) networkContent.media = [{ id: mediaId, type: kind }];
+  // A carousel is a photo post with several pictures (Publer's "carousel" type is something else)
+  const several = Array.isArray(mediaIds) && mediaIds.length > 1 ? mediaIds : null;
+  const networkContent = { type: mediaId || several ? kind : 'status', text };
+  if (several) networkContent.media = several.map(id => ({ id, type: 'photo' }));
+  else if (mediaId) networkContent.media = [{ id: mediaId, type: kind }];
   // An Instagram video is a reel (Publer needs it said), and it shows in the profile grid too.
-  // On Facebook only a full-height (9:16) clip is a reel; the squarer ones stay ordinary videos.
+  // Facebook gets a plain video post: the Page rejected the two sent as reels (18 Dec), and
+  // Facebook shows a tall video in its Reels tab either way.
   if (mediaId && kind === 'video' && network === 'instagram') networkContent.details = { type: 'reel', feed: true };
-  if (mediaId && kind === 'video' && network === 'facebook' && tall) networkContent.details = { type: 'reel' };
   // TikTok wants its own options spelt out: public, with comments, duets and stitches allowed
   if (network === 'tiktok') networkContent.details = { privacy: 'PUBLIC_TO_EVERYONE', comment: true, duet: true, stitch: true, promotional: false, paid: false };
+  // A TikTok photo post needs a title, and plays music under the slides
+  if (network === 'tiktok' && several) {
+    networkContent.title = String(title || text).replace(/\s+/g, ' ').trim().slice(0, 90);
+    networkContent.details = { privacy: 'PUBLIC_TO_EVERYONE', comment: true, auto_add_music: true, promotional: false, paid: false };
+  }
 
   const data = await request(apiKey, '/posts/schedule', {
     method: 'POST',

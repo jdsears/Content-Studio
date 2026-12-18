@@ -22,6 +22,15 @@ const HEIGHT = 1920;
 const FPS = 30;
 const LEAD = 0.25;            // silence before the voice starts
 const DEFAULT_SIGNOFF = "Grassroots football. We wouldn't swap it.";
+// Loudness, in LUFS. The voice is brought up to the level phones expect and the music
+// held well under it: the first live sketch had them the wrong way round, because the
+// voice file arrives far quieter than the music (Dec 2026). Whatever comes in, this comes out.
+export const VOICE_LUFS = -16;
+export const MUSIC_LUFS = -36;
+export const AMBIENT_LUFS = -40;
+export const voiceFilter = `loudnorm=I=${VOICE_LUFS}:TP=-1.5:LRA=11`;
+// (levelled first, then turned down: loudnorm itself can't aim that low)
+export const musicFilter = `loudnorm=I=-24:TP=-2:LRA=7,volume=${MUSIC_LUFS + 24}dB`;
 
 const tidy = text => String(text || '').replace(/\s+/g, ' ').trim();
 
@@ -156,11 +165,11 @@ export async function renderSketch(input, { speakImpl = speak, voiceReady = voic
     });
     filters.push(`[${endIn}:v]scale=${WIDTH}:${HEIGHT},setsar=1,fps=${FPS},format=yuv420p,fade=t=in:st=0:d=0.35[e]`);
     filters.push(`${plan.scenes.map((_, i) => `[s${i}]`).join('')}[e]concat=n=${count + 1}:v=1:a=0[v]`);
-    filters.push(`${plan.scenes.map((_, i) => `[a${i}]`).join('')}concat=n=${count}:v=0:a=1,volume=0.10,apad[amb]`);
-    filters.push(`[${voiceIn}:a]adelay=${Math.round(LEAD * 1000)}:all=1,volume=1.25,apad[vo]`);
+    filters.push(`${plan.scenes.map((_, i) => `[a${i}]`).join('')}concat=n=${count}:v=0:a=1,loudnorm=I=-24:TP=-2:LRA=7,volume=${AMBIENT_LUFS + 24}dB,apad[amb]`);
+    filters.push(`[${voiceIn}:a]${voiceFilter},adelay=${Math.round(LEAD * 1000)}:all=1,apad[vo]`);
     const total = plan.total.toFixed(3);
     if (withMusic) {
-      filters.push(`[${musicIn}:a]volume=0.16,afade=t=out:st=${Math.max(0, plan.total - 1.8).toFixed(3)}:d=1.7[mu]`);
+      filters.push(`[${musicIn}:a]atrim=0:${(plan.total + 1).toFixed(3)},${musicFilter},afade=t=out:st=${Math.max(0, plan.total - 1.8).toFixed(3)}:d=1.7[mu]`);
       filters.push(`[amb][vo][mu]amix=inputs=3:normalize=0,atrim=0:${total}[a]`);
     } else {
       filters.push(`[amb][vo]amix=inputs=2:normalize=0,atrim=0:${total}[a]`);

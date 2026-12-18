@@ -289,8 +289,8 @@ export async function renderClip(input, { fetchImage = fetchScreen, speakImpl = 
   const ffmpeg = spawn(ffmpegPath(), [
     '-v', 'error', '-y',
     '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${width}x${height}`, '-r', String(FPS), '-i', '-',
-    // The voice, padded with silence to the end of the picture
-    ...(voiceFile ? ['-i', voiceFile, '-af', 'apad', '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-t', plan.total.toFixed(3)] : []),
+    // The voice, brought up to the loudness phones expect (it arrives very quiet) and padded with silence to the end of the picture
+    ...(voiceFile ? ['-i', voiceFile, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11,apad', '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-t', plan.total.toFixed(3)] : []),
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '22',
     '-movflags', '+faststart', out,
   ], { stdio: ['pipe', 'ignore', 'pipe'] });

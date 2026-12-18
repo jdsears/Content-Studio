@@ -3,6 +3,7 @@ import * as publer from './publer.js';
 import { PublerError } from './publer.js';
 import { nextPostingSlot, parseUkDateTime } from './schedule.js';
 import { prepareForPublishing } from '../shared/brand.js';
+import { validateSlides, renderSlides } from './slides.js';
 import { createImageStore, isDataUrl } from './images.js';
 
 // ============ SERVER-SIDE POSTS (Marcus and other API posts) ============
@@ -290,7 +291,7 @@ export function createPostService({ store, getWorkspaceById, getWorkspaceSecrets
     const attempt = { attempts: (post.attempts || 0) + 1, last_attempt_at: nowIso() };
 
     // Get everything ready. Nothing has reached Publer yet, so failures here can be retried.
-    let ctx, accountId, mediaId, mediaType = 'photo', text, tall = false, aiGenerated = false;
+    let ctx, accountId, mediaId, mediaType = 'photo', text, tall = false, aiGenerated = false, mediaIds = null;
     try {
       const workspace = await getWorkspaceById(post.workspace_id);
       if (!workspace) throw new PostError('Workspace not found', 404);
@@ -307,6 +308,14 @@ export function createPostService({ store, getWorkspaceById, getWorkspaceSecrets
         tall = made?.height ? made.height > made.width * 1.5 : made?.platform === 'instagram';
         // A sketch is cut from AI-generated footage, and Instagram, Facebook and TikTok require that to be labelled
         aiGenerated = made?.kind === 'sketch';
+      } else if (Array.isArray(post.slides) && post.slides.length) {
+        // A carousel must go out whole: a slide that won't upload stops the post, to be tried again
+        mediaIds = [];
+        for (const png of await renderSlides(post.slides)) {
+          const id = await publer.uploadMedia(ctx.apiKey, ctx.publerWorkspaceId, `data:image/png;base64,${png.toString('base64')}`);
+          if (!id) throw new PublerError('A carousel slide could not be uploaded to Publer', { status: 502, code: 'media_upload' });
+          mediaIds.push(id);
+        }
       } else {
         mediaId = await publer.uploadMedia(ctx.apiKey, ctx.publerWorkspaceId, await imageFor(post));
       }
@@ -322,7 +331,7 @@ export function createPostService({ store, getWorkspaceById, getWorkspaceSecrets
     let sent;
     try {
       sent = await publer.schedulePost(ctx.apiKey, ctx.publerWorkspaceId, {
-        accountId, platform: post.platform, text, mediaId, mediaType, scheduledAt: post.scheduled_for, tall, aiGenerated,
+        accountId, platform: post.platform, text, mediaId, mediaType, scheduledAt: post.scheduled_for, tall, aiGenerated, mediaIds, title: post.slides?.[0]?.heading || null,
       });
     } catch (error) {
       return recordFailure(post, attempt, error);
@@ -425,13 +434,17 @@ export function createPostService({ store, getWorkspaceById, getWorkspaceSecrets
 
   // A post from Touchline HQ: already approved there, so it schedules itself
   async function createScheduledPost(workspace, input) {
-    const { platform, content, pillar, generateImage = false, imageStyle, imageUrl, videoId, video, scheduleFor, source } = input || {};
+    const { platform, content, pillar, generateImage = false, imageStyle, imageUrl, videoId, video, scheduleFor, source, slides } = input || {};
+    // A photo carousel: checked now, drawn when it is sent
+    const carousel = slides ? validateSlides(slides) : null;
+    if (carousel && !['instagram', 'tiktok', 'facebook'].includes(platform)) throw new PostError('Carousels are for Instagram, TikTok and Facebook');
+    if (carousel && (videoId || video || imageUrl)) throw new PostError('A carousel has its own pictures: no video or image link as well');
 
     const videoOnly = VIDEO_ONLY_PLATFORMS.includes(platform);
     if (!PLATFORMS.includes(platform) && !videoOnly) {
       throw new PostError(`platform must be one of: ${[...PLATFORMS, ...VIDEO_ONLY_PLATFORMS].join(', ')}`);
     }
-    if (videoOnly && !(videoId || video)) throw new PostError(`A ${platform} post needs a video`);
+    if (videoOnly && !(videoId || video) && !carousel) throw new PostError(`A ${platform} post needs a video or a carousel`);
     if (typeof content !== 'string' || !content.trim()) {
       throw new PostError('content is required');
     }
@@ -491,6 +504,7 @@ export function createPostService({ store, getWorkspaceById, getWorkspaceSecrets
       image: videoRef ? null : imageLink?.toString() || null,
       image_style: imageStyle || null,
       video_id: videoRef,
+      slides: carousel,
       source: source || 'api',
       auto_schedule: true,
       status: 'queued',
@@ -500,7 +514,7 @@ export function createPostService({ store, getWorkspaceById, getWorkspaceSecrets
     };
 
     // A card only when the post has no video and no image of its own
-    if (generateImage && makeImage && !post.video_id && !post.image) {
+    if (generateImage && makeImage && !post.video_id && !post.image && !post.slides) {
       try {
         post = { ...post, ...(await prepareImage(post.id, await makeImage(workspace, post))) };
       } catch (error) {
