@@ -16,6 +16,8 @@ import { checkContent, prepareForPublishing } from './shared/brand.js';
 import { makePostImage } from './server/cards.js';
 import { renderClip, ffmpegAvailable } from './server/video.js';
 import { voiceConfigured } from './server/voiceover.js';
+import { renderSketch } from './server/sketch.js';
+import { availableFootage, MUSIC } from './server/footage.js';
 import { createVideoStore, sendVideo, VIDEO_ID } from './server/videos.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -43,9 +45,14 @@ function makeVideo(workspace, spec) {
   if (workspace.slug !== 'touchline') {
     return Promise.reject(Object.assign(new Error('Videos are only set up for Touchline so far'), { status: 400 }));
   }
-  const run = renderChain.then(() => renderClip(spec));
+  // A sketch (scenes from the footage library, always spoken) or the product clip
+  const sketch = spec.kind === 'sketch';
+  const run = renderChain.then(() => (sketch ? renderSketch(spec) : renderClip(spec)));
   renderChain = run.catch(() => {});
-  return run.then(clip => videos.put(workspace.id, clip.buffer, {
+  return run.then(clip => videos.put(workspace.id, clip.buffer, sketch ? {
+    platform: spec.platform, kind: 'sketch', title: spec.title || null, scenes: spec.scenes, signoff: spec.signoff || null,
+    duration_sec: clip.durationSec, voiced: clip.voiced, width: clip.width, height: clip.height,
+  } : {
     platform: spec.platform, lines: spec.lines, screen_url: spec.screenUrl, cta: spec.cta || null, duration_sec: clip.durationSec,
     narration: spec.narration || null, voiced: clip.voiced, width: clip.width, height: clip.height,
   }));
@@ -403,7 +410,7 @@ app.use(express.static(join(__dirname, 'dist')));
 const PUBLIC_API_PATHS = new Set(['/health', '/auth/login', '/auth/logout', '/auth/me']);
 
 function isWorkspaceKeyPath(path) {
-  return path === '/posts' || path.startsWith('/posts/') || path.startsWith('/v1/') || path === '/videos';
+  return path === '/posts' || path.startsWith('/posts/') || path.startsWith('/v1/') || path === '/videos' || path === '/footage';
 }
 
 // A rendered video, by its long random id, so a browser or Publer can play it
@@ -1467,8 +1474,10 @@ const publicBase = req => (process.env.PUBLIC_URL || `${req.protocol}://${req.ge
 
 app.post('/api/videos', async (req, res) => {
   try {
-    const { platform = 'facebook', lines, screenUrl, cta, narration } = req.body || {};
-    const saved = await makeVideo(req.workspace, { platform, lines, screenUrl, cta, narration });
+    const { platform = 'facebook', lines, screenUrl, cta, narration, kind, title, scenes, signoff, music } = req.body || {};
+    const saved = await makeVideo(req.workspace, kind === 'sketch'
+      ? { kind, platform, title, scenes, signoff, music }
+      : { platform, lines, screenUrl, cta, narration });
     res.json({
       id: saved.id,
       url: `${publicBase(req)}/api/videos/${saved.id}.mp4`,
@@ -1480,6 +1489,11 @@ app.post('/api/videos', async (req, res) => {
     if (!error.status || error.status >= 500) console.error('[videos] Render failed:', error.message);
     res.status(error.status || 500).json({ error: error.message });
   }
+});
+
+// The footage a sketch can be made from, for Touchline HQ to offer Marcus
+app.get('/api/footage', (req, res) => {
+  res.json({ clips: availableFootage(), music: Object.keys(MUSIC), voiceover: voiceConfigured() });
 });
 
 app.get('/api/videos/:file', async (req, res) => {
