@@ -310,3 +310,20 @@ test('an Instagram video is sent to Publer as a reel that also shows in the feed
   await schedulePost('good-key', null, { accountId: 'acc_ig', platform: 'instagram', text: 'A card.', mediaId: 'media_2', mediaType: 'photo' });
   assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.instagram.details, undefined, 'a photo is not a reel');
 });
+
+test('a reel made for Instagram also posts to Facebook as a reel; an ordinary Facebook clip does not', async () => {
+  const { schedulePost } = await import('../server/publer.js');
+  await schedulePost('good-key', null, { accountId: 'acc_fb', platform: 'facebook', text: 'Half-time notes.', mediaId: 'media_3', mediaType: 'video', tall: true });
+  assert.deepEqual(fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.facebook.details, { type: 'reel' });
+
+  // Through the post service: the same clip John approved for Instagram, sent to Facebook
+  const reel = await videos.put('touchline', Buffer.from('fake reel'), { platform: 'instagram', width: 1080, height: 1920 });
+  const mirrored = await service.createScheduledPost(workspace, { platform: 'facebook', content: 'Half-time notes, on Facebook too.', videoId: reel.id, source: 'marcus-cmo' });
+  assert.equal(mirrored.status, 'scheduled');
+  assert.equal(mirrored.video_id, reel.id, 'the same clip, not a new render');
+  assert.deepEqual(fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.facebook.details, { type: 'reel' });
+
+  const square = await videos.put('touchline', Buffer.from('fake clip'), { platform: 'facebook', width: 1080, height: 1350 });
+  await service.createScheduledPost(workspace, { platform: 'facebook', content: 'An ordinary Facebook video about fixtures.', videoId: square.id, source: 'marcus-cmo' });
+  assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.facebook.details, undefined);
+});

@@ -261,7 +261,7 @@ export async function uploadVideo(apiKey, publerWorkspaceId, buffer) {
 // ============ POSTS ============
 
 // Schedule one post on one account. Publer needs a time in the future.
-export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platform, text, mediaId, mediaType = 'photo', scheduledAt }) {
+export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platform, text, mediaId, mediaType = 'photo', scheduledAt, tall = false }) {
   const network = PLATFORM_TO_NETWORK[platform] || platform;
   const earliest = Date.now() + 60 * 1000;
   const when = new Date(Math.max(new Date(scheduledAt || 0).getTime() || 0, earliest)).toISOString();
@@ -269,8 +269,10 @@ export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platf
   const kind = mediaType === 'video' ? 'video' : 'photo';
   const networkContent = { type: mediaId ? kind : 'status', text };
   if (mediaId) networkContent.media = [{ id: mediaId, type: kind }];
-  // An Instagram video is a reel (Publer needs it said), and it shows in the profile grid too
+  // An Instagram video is a reel (Publer needs it said), and it shows in the profile grid too.
+  // On Facebook only a full-height (9:16) clip is a reel; the squarer ones stay ordinary videos.
   if (mediaId && kind === 'video' && network === 'instagram') networkContent.details = { type: 'reel', feed: true };
+  if (mediaId && kind === 'video' && network === 'facebook' && tall) networkContent.details = { type: 'reel' };
 
   const data = await request(apiKey, '/posts/schedule', {
     method: 'POST',
