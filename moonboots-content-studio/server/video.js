@@ -6,7 +6,7 @@ import { join } from 'path';
 import crypto from 'crypto';
 import { TOUCHLINE_COLOURS, touchlineMarkSvg, checkContent } from '../shared/brand.js';
 import { interFont, drawable, wrapLines, textPath } from './cards.js';
-import { speak, voiceConfigured } from './voiceover.js';
+import { speak, voiceConfigured, VOICES } from './voiceover.js';
 
 // ============ SHORT BRANDED VIDEOS (Touchline) ============
 // A 9 to 13 second clip in Touchline's look, made from a few lines of text and
@@ -55,7 +55,7 @@ const easeOut = t => 1 - Math.pow(1 - Math.min(Math.max(t, 0), 1), 3);
 const clamp01 = t => Math.min(Math.max(t, 0), 1);
 
 /** Check what a clip is asked to show. Pure. Returns the cleaned spec or throws. */
-export function validateSpec({ platform = 'facebook', lines, screenUrl, cta, narration } = {}) {
+export function validateSpec({ platform = 'facebook', lines, screenUrl, cta, narration, voice } = {}) {
   if (!VIDEO_SIZES[platform]) throw new VideoError(`Videos are for ${Object.keys(VIDEO_SIZES).join(', ')}`);
   const clean = (Array.isArray(lines) ? lines : []).map(l => String(l || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
   if (clean.length < 2 || clean.length > 4) throw new VideoError('A video needs 2 to 4 lines of text');
@@ -76,7 +76,7 @@ export function validateSpec({ platform = 'facebook', lines, screenUrl, cta, nar
   if (url.protocol !== 'https:' || !SCREEN_HOSTS.includes(url.hostname.toLowerCase())) {
     throw new VideoError(`Screens must come from ${SCREEN_HOSTS.join(' or ')}`);
   }
-  return { platform, lines: clean, screenUrl: url.toString(), cta: ctaLine, narration: spoken };
+  return { platform, lines: clean, screenUrl: url.toString(), cta: ctaLine, narration: spoken, voice: VOICES[voice] ? voice : null };
 }
 
 /** The clip's timeline in seconds, from the number of lines. Pure. */
@@ -269,7 +269,7 @@ export async function renderClip(input, { fetchImage = fetchScreen, speakImpl = 
   // Spoken when there is narration and a voice; the closing line is said over the end card
   // If the voice can't be made (a bad key, ElevenLabs down), the clip is still made, silent
   const voice = spec.narration && voiceReady
-    ? await speakImpl([...spec.narration, spec.cta]).catch(error => { console.warn('[videos] No voiceover, making it silent:', error.message); return null; })
+    ? await speakImpl([...spec.narration, spec.cta], { voice: spec.voice }).catch(error => { console.warn('[videos] No voiceover, making it silent:', error.message); return null; })
     : null;
   const plan = voice ? voicedTimeline(voice.times) : timeline(spec.lines.length);
   const layout = layoutLines(spec.lines, width, height);
@@ -348,7 +348,7 @@ export async function renderClip(input, { fetchImage = fetchScreen, speakImpl = 
     ffmpeg.stdin.end();
     await finished;
     const buffer = await fs.readFile(out);
-    return { buffer, durationSec: Math.round(plan.total * 10) / 10, width, height, voiced: Boolean(voice) };
+    return { buffer, durationSec: Math.round(plan.total * 10) / 10, width, height, voiced: Boolean(voice), voiceModel: voice?.model || null, voice: voice?.voice || null };
   } catch (error) {
     try { ffmpeg.kill('SIGKILL'); } catch { /* already gone */ }
     throw error;

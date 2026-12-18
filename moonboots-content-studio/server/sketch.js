@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import { TOUCHLINE_COLOURS, touchlineMarkSvg, checkContent } from '../shared/brand.js';
 import { interFont, drawable, wrapLines, textPath } from './cards.js';
 import { VideoError, ffmpegPath, endCardSvg } from './video.js';
-import { speak, voiceConfigured } from './voiceover.js';
+import { speak, voiceConfigured, VOICES } from './voiceover.js';
 import { FOOTAGE, MUSIC, CLIP_SECONDS, clipPath, musicPath } from './footage.js';
 
 // ============ SKETCH REELS (Touchline) ============
@@ -26,7 +26,7 @@ const DEFAULT_SIGNOFF = "Grassroots football. We wouldn't swap it.";
 const tidy = text => String(text || '').replace(/\s+/g, ' ').trim();
 
 /** Check a sketch. Pure. Returns the cleaned spec or throws. */
-export function validateSketch({ platform = 'instagram', title, scenes, signoff, music } = {}) {
+export function validateSketch({ platform = 'instagram', title, scenes, signoff, music, voice } = {}) {
   const list = (Array.isArray(scenes) ? scenes : []).map(s => ({ clip: tidy(s?.clip), heading: tidy(s?.heading), say: tidy(s?.say) }));
   if (list.length < 2 || list.length > 4) throw new VideoError('A sketch needs 2 to 4 scenes');
   for (const scene of list) {
@@ -43,7 +43,7 @@ export function validateSketch({ platform = 'instagram', title, scenes, signoff,
   const problems = words.flatMap(text => checkContent('touchline', text));
   if (problems.length) throw new VideoError(`Not allowed in a video: ${problems.map(p => p.message).join('; ')}`);
   const bed = MUSIC[music] ? music : Object.keys(MUSIC)[0];
-  return { kind: 'sketch', platform, title: eyebrow, scenes: list, signoff: end, music: bed };
+  return { kind: 'sketch', platform, title: eyebrow, scenes: list, signoff: end, music: bed, voice: VOICES[voice] ? voice : null };
 }
 
 /**
@@ -112,7 +112,7 @@ export async function renderSketch(input, { speakImpl = speak, voiceReady = voic
   if (!voiceReady) throw new VideoError('A sketch needs a voice, and voiceover is not set up (ELEVENLABS_API_KEY)', 503);
   let voice;
   try {
-    voice = await speakImpl([...spec.scenes.map(s => s.say), spec.signoff.say]);
+    voice = await speakImpl([...spec.scenes.map(s => s.say), spec.signoff.say], { voice: spec.voice });
   } catch (error) {
     throw new VideoError(`The voice for this sketch could not be made: ${error.message}`, 503);
   }
@@ -170,7 +170,7 @@ export async function renderSketch(input, { speakImpl = speak, voiceReady = voic
       '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-movflags', '+faststart', out);
     await run(args);
     const buffer = await fs.readFile(out);
-    return { buffer, durationSec: Math.round(plan.total * 10) / 10, width: WIDTH, height: HEIGHT, voiced: true };
+    return { buffer, durationSec: Math.round(plan.total * 10) / 10, width: WIDTH, height: HEIGHT, voiced: true, voiceModel: voice.model || null, voice: voice.voice || null };
   } finally {
     for (const file of files) fs.unlink(file).catch(() => {});
   }

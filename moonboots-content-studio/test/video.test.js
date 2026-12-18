@@ -9,7 +9,7 @@ import express from 'express';
 import sharp from 'sharp';
 import { startFakePubler } from './helpers/fake-publer.js';
 import { validateSpec, timeline, voicedTimeline, renderClip, ffmpegAvailable, framedScreen, VIDEO_SIZES } from '../server/video.js';
-import { speak, segmentTimes, voiceConfigured, DEFAULT_VOICE_ID } from '../server/voiceover.js';
+import { speak, segmentTimes, voiceConfigured, DEFAULT_VOICE_ID, SPEECH_MODELS, VOICES, pickVoice } from '../server/voiceover.js';
 import { spawnSync } from 'node:child_process';
 import { createVideoStore, sendVideo, VIDEO_ID } from '../server/videos.js';
 
@@ -242,7 +242,7 @@ test('the voice is one take, and each part is timed from the characters', async 
     asked = { url, options };
     return { ok: true, json: async () => ({ audio_base64: Buffer.from('mp3 bytes').toString('base64'), alignment }) };
   };
-  const spoken = await speak(segments, { fetchImpl, env: { ELEVENLABS_API_KEY: 'k' } });
+  const spoken = await speak(segments, { fetchImpl, env: { ELEVENLABS_API_KEY: 'k' }, voice: 'laura' });
   assert.ok(asked.url.includes(`/text-to-speech/${DEFAULT_VOICE_ID}/with-timestamps`));
   assert.equal(asked.options.headers['xi-api-key'], 'k');
   assert.equal(JSON.parse(asked.options.body).text, 'Hi there. Bye.');
@@ -341,4 +341,58 @@ test('a reel can go to TikTok: video only, to the TikTok account Publer has, wit
   assert.equal(sent.networks.tiktok.type, 'video');
   assert.equal(sent.networks.tiktok.media[0].type, 'video');
   assert.deepEqual(sent.networks.tiktok.details, { privacy: 'PUBLIC_TO_EVERYONE', comment: true, duet: true, stitch: true, promotional: false, paid: false });
+});
+
+test('the voice is made on the newest speech model, falling back only when a model is refused', async () => {
+  const segments = ['Hi there.', 'Bye.'];
+  const text = segments.join(' ');
+  const alignment = { characters: [...text], character_start_times_seconds: [...text].map((_, i) => i * 0.1), character_end_times_seconds: [...text].map((_, i) => i * 0.1 + 0.1) };
+  const good = { ok: true, status: 200, json: async () => ({ audio_base64: Buffer.from('mp3').toString('base64'), alignment }) };
+  assert.equal(SPEECH_MODELS[0], 'eleven_v4', 'the model the voice was chosen on comes first');
+
+  let asked = [];
+  const first = await speak(segments, { env: { ELEVENLABS_API_KEY: 'k' }, fetchImpl: async (url, o) => { asked.push(JSON.parse(o.body).model_id); return good; } });
+  assert.deepEqual(asked, ['eleven_v4']);
+  assert.equal(first.model, 'eleven_v4');
+
+  asked = [];
+  const fell = await speak(segments, { env: { ELEVENLABS_API_KEY: 'k' }, fetchImpl: async (url, o) => {
+    const model = JSON.parse(o.body).model_id; asked.push(model);
+    return model === 'eleven_multilingual_v2' ? good : { ok: false, status: 400, json: async () => ({ detail: { message: 'model not supported here' } }) };
+  } });
+  assert.deepEqual(asked, SPEECH_MODELS, 'each refused model is followed by the next');
+  assert.equal(fell.model, 'eleven_multilingual_v2');
+
+  asked = [];
+  await assert.rejects(speak(segments, { env: { ELEVENLABS_API_KEY: 'k' }, fetchImpl: async (url, o) => { asked.push(JSON.parse(o.body).model_id); return { ok: false, status: 401, json: async () => ({ detail: { message: 'bad key' } }) }; } }), /bad key/);
+  assert.equal(asked.length, 1, 'a key problem is not retried on other models');
+
+  asked = [];
+  await speak(segments, { env: { ELEVENLABS_API_KEY: 'k', ELEVENLABS_MODEL_ID: 'eleven_v3' }, fetchImpl: async (url, o) => { asked.push(JSON.parse(o.body).model_id); return good; } });
+  assert.deepEqual(asked, ['eleven_v3'], 'a model set in Railway is used alone');
+});
+
+test('two voices, Laura and Aaron: a clip can ask for one, and otherwise the words decide', async () => {
+  assert.deepEqual(Object.keys(VOICES), ['laura', 'aaron']);
+  assert.notEqual(VOICES.laura, VOICES.aaron);
+  // The same script always gets the same voice, and different scripts use both
+  assert.equal(pickVoice('Forty cones on Friday.'), pickVoice('Forty cones on Friday.'));
+  const picked = new Set(Array.from({ length: 40 }, (_, i) => pickVoice(`A script about week ${i} of the season.`)));
+  assert.deepEqual([...picked].sort(), ['aaron', 'laura']);
+
+  const segments = ['Hi there.', 'Bye.'];
+  const text = segments.join(' ');
+  const alignment = { characters: [...text], character_start_times_seconds: [...text].map((_, i) => i * 0.1), character_end_times_seconds: [...text].map((_, i) => i * 0.1 + 0.1) };
+  const urls = [];
+  const fetchImpl = async (url) => { urls.push(url); return { ok: true, status: 200, json: async () => ({ audio_base64: Buffer.from('mp3').toString('base64'), alignment }) }; };
+  const aaron = await speak(segments, { fetchImpl, env: { ELEVENLABS_API_KEY: 'k' }, voice: 'aaron' });
+  assert.equal(aaron.voice, 'aaron');
+  assert.ok(urls.at(-1).includes(`/text-to-speech/${VOICES.aaron}/`));
+  const auto = await speak(segments, { fetchImpl, env: { ELEVENLABS_API_KEY: 'k' }, voice: 'someone-else' });
+  assert.equal(auto.voice, pickVoice(text), 'an unknown name falls back to the pick');
+  const fixed = await speak(segments, { fetchImpl, env: { ELEVENLABS_API_KEY: 'k', ELEVENLABS_VOICE_ID: 'vid_custom' }, voice: 'aaron' });
+  assert.ok(urls.at(-1).includes('/text-to-speech/vid_custom/'), 'a voice set in Railway is the only voice');
+  assert.equal(fixed.voice, 'custom');
+  assert.equal(validateSpec({ lines: LINES, screenUrl: SCREEN, voice: 'aaron' }).voice, 'aaron');
+  assert.equal(validateSpec({ lines: LINES, screenUrl: SCREEN, voice: 'nobody' }).voice, null);
 });
