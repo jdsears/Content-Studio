@@ -8,7 +8,9 @@ import http from 'node:http';
 import express from 'express';
 import sharp from 'sharp';
 import { startFakePubler } from './helpers/fake-publer.js';
-import { validateSpec, timeline, renderClip, ffmpegAvailable, framedScreen } from '../server/video.js';
+import { validateSpec, timeline, voicedTimeline, renderClip, ffmpegAvailable, framedScreen, VIDEO_SIZES } from '../server/video.js';
+import { speak, segmentTimes, voiceConfigured, DEFAULT_VOICE_ID } from '../server/voiceover.js';
+import { spawnSync } from 'node:child_process';
 import { createVideoStore, sendVideo, VIDEO_ID } from '../server/videos.js';
 
 const SCREEN = 'https://touchline.xyz/guide/coach-match-live.webp';
@@ -197,4 +199,103 @@ test('with no account chosen, posts go to the brand page and never default to a 
   assert.equal(defaultAccount([{ id: 'f1', platform: 'facebook', type: 'fb_page' }], 'facebook').id, 'f1');
   assert.equal(defaultAccount([{ id: 'x1', platform: 'x', type: 'twitter' }], 'x').id, 'x1');
   assert.equal(defaultAccount([], 'facebook'), null);
+});
+
+// ============ REELS WITH A VOICE ============
+
+const NARRATION = ['Match day mode is live.', 'Log goals, subs and minutes from the touchline.', 'It is all on one screen on your phone.'];
+
+test('narration is optional, and needs one part for each line plus one for the screen', () => {
+  assert.equal(validateSpec({ lines: LINES, screenUrl: SCREEN }).narration, null);
+  assert.deepEqual(validateSpec({ lines: LINES, screenUrl: SCREEN, narration: NARRATION }).narration, NARRATION);
+  assert.throws(() => validateSpec({ lines: LINES, screenUrl: SCREEN, narration: NARRATION.slice(0, 2) }), /Narration needs 3 parts/);
+  assert.throws(() => validateSpec({ lines: LINES, screenUrl: SCREEN, narration: [...NARRATION.slice(0, 2), 'See touchline.xyz at https://touchline.xyz'] }), /cannot be spoken/);
+  assert.throws(() => validateSpec({ lines: LINES, screenUrl: SCREEN, narration: [...NARRATION.slice(0, 2), 'x'.repeat(221)] }), /under 220/);
+  assert.throws(() => validateSpec({ lines: LINES, screenUrl: SCREEN, narration: [...NARRATION.slice(0, 2), 'We are the only app that does this.'] }), /Not allowed on screen/);
+});
+
+test('an Instagram clip is the shape of a reel', () => {
+  assert.deepEqual(VIDEO_SIZES.instagram, { width: 1080, height: 1920 });
+  assert.deepEqual(VIDEO_SIZES.facebook, { width: 1080, height: 1350 });
+});
+
+test('the voice is one take, and each part is timed from the characters', async () => {
+  const segments = ['Hi there.', 'Bye.'];
+  const text = segments.join(' ');
+  const alignment = {
+    characters: [...text],
+    character_start_times_seconds: [...text].map((_, i) => i * 0.1),
+    character_end_times_seconds: [...text].map((_, i) => i * 0.1 + 0.1),
+  };
+  const times = segmentTimes(segments, alignment);
+  assert.equal(times[0].start, 0);
+  assert.ok(Math.abs(times[0].end - 0.9) < 1e-9);
+  assert.ok(Math.abs(times[1].start - 1.0) < 1e-9, 'after the space between the parts');
+  assert.ok(Math.abs(times[1].end - 1.4) < 1e-9);
+  assert.throws(() => segmentTimes(segments, { character_start_times_seconds: [0], character_end_times_seconds: [0.1] }), /without timings/);
+
+  assert.equal(voiceConfigured({}), false);
+  await assert.rejects(speak(segments, { env: {} }), /not set up/);
+  let asked = null;
+  const fetchImpl = async (url, options) => {
+    asked = { url, options };
+    return { ok: true, json: async () => ({ audio_base64: Buffer.from('mp3 bytes').toString('base64'), alignment }) };
+  };
+  const spoken = await speak(segments, { fetchImpl, env: { ELEVENLABS_API_KEY: 'k' } });
+  assert.ok(asked.url.includes(`/text-to-speech/${DEFAULT_VOICE_ID}/with-timestamps`));
+  assert.equal(asked.options.headers['xi-api-key'], 'k');
+  assert.equal(JSON.parse(asked.options.body).text, 'Hi there. Bye.');
+  assert.equal(spoken.audio.toString(), 'mp3 bytes');
+  assert.equal(spoken.times.length, 2);
+  await assert.rejects(
+    speak(segments, { env: { ELEVENLABS_API_KEY: 'k' }, fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({ detail: { message: 'missing the permission text_to_speech' } }) }) }),
+    /missing the permission text_to_speech/,
+  );
+});
+
+test('a spoken clip is timed to the voice: lines as they are said, then the screen, then the end card', () => {
+  const times = [{ start: 0, end: 1.2 }, { start: 1.5, end: 5.3 }, { start: 5.8, end: 9 }, { start: 9.2, end: 11 }];
+  const plan = voicedTimeline(times);
+  assert.equal(plan.lines.length, 2);
+  assert.ok(plan.lines[0] <= 0.2 + 1e-9 && plan.lines[1] > 1.2 && plan.lines[1] <= 1.5);
+  assert.ok(plan.screen > plan.lines[1] && plan.screen <= 5.8, 'the screen comes up as its sentence starts');
+  assert.ok(plan.end >= plan.screen + 2 && plan.end <= 9.2, 'the end card arrives with the closing line');
+  assert.ok(plan.total >= 12, 'the picture outlasts the voice');
+});
+
+// Half a second of quiet MP3, standing in for the voice
+function quietMp3(seconds) {
+  const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono', '-t', String(seconds), '-f', 'mp3', '-'], { maxBuffer: 1e7 });
+  return made.status === 0 ? made.stdout : null;
+}
+const streams = buffer => {
+  const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', '-i', 'pipe:0'], { input: buffer });
+  return probe.status === 0 ? probe.stdout.toString().trim().split(/\s+/).sort() : null;
+};
+
+test('with narration and a voice the clip has sound; without a voice it is the silent clip as before', async t => {
+  if (!(await ffmpegAvailable())) return t.skip('ffmpeg not installed');
+  const audio = quietMp3(4);
+  if (!audio) return t.skip('ffmpeg cannot make MP3 here');
+  const screen = await phoneScreen();
+  const spec = { platform: 'instagram', lines: LINES, narration: NARRATION, screenUrl: SCREEN };
+  let said = null;
+  const speakImpl = async segments => {
+    said = segments;
+    return { audio, times: [{ start: 0, end: 0.8 }, { start: 1, end: 1.8 }, { start: 2, end: 2.8 }, { start: 3, end: 3.9 }], durationSec: 3.9 };
+  };
+  const voiced = await renderClip(spec, { fetchImage: async () => screen, voiceReady: true, speakImpl });
+  assert.deepEqual(said, [...NARRATION, 'Your first month of Pro is free.'], 'the closing line is spoken too');
+  assert.equal(voiced.voiced, true);
+  assert.equal(voiced.height, 1920);
+  const found = streams(voiced.buffer);
+  if (found) assert.deepEqual(found, ['audio', 'video']);
+
+  const silent = await renderClip(spec, { fetchImage: async () => screen, voiceReady: false, speakImpl: async () => { throw new Error('must not be asked'); } });
+  assert.equal(silent.voiced, false);
+  assert.equal(silent.durationSec, Math.round(timeline(2).total * 10) / 10);
+  const refused = await renderClip(spec, { fetchImage: async () => screen, voiceReady: true, speakImpl: async () => { throw new Error('ElevenLabs is down'); } });
+  assert.equal(refused.voiced, false, 'a failed voiceover still gives a silent clip');
+  const silentStreams = streams(silent.buffer);
+  if (silentStreams) assert.deepEqual(silentStreams, ['video']);
 });
