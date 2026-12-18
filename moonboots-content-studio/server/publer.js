@@ -269,6 +269,8 @@ export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platf
   const kind = mediaType === 'video' ? 'video' : 'photo';
   const networkContent = { type: mediaId ? kind : 'status', text };
   if (mediaId) networkContent.media = [{ id: mediaId, type: kind }];
+  // An Instagram video is a reel (Publer needs it said), and it shows in the profile grid too
+  if (mediaId && kind === 'video' && network === 'instagram') networkContent.details = { type: 'reel', feed: true };
 
   const data = await request(apiKey, '/posts/schedule', {
     method: 'POST',

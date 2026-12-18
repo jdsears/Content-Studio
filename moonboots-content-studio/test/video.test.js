@@ -139,6 +139,7 @@ test('a post with a video uploads the MP4 and schedules a video post in Publer',
   const network = fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.facebook;
   assert.equal(network.type, 'video');
   assert.equal(network.media[0].type, 'video');
+  assert.equal(network.details, undefined, 'a Facebook video is an ordinary video post');
   assert.equal(toApiPost(post).video, `/api/videos/${preview.id}.mp4`);
 });
 
@@ -298,4 +299,14 @@ test('with narration and a voice the clip has sound; without a voice it is the s
   assert.equal(refused.voiced, false, 'a failed voiceover still gives a silent clip');
   const silentStreams = streams(silent.buffer);
   if (silentStreams) assert.deepEqual(silentStreams, ['video']);
+});
+
+test('an Instagram video is sent to Publer as a reel that also shows in the feed', async () => {
+  const { schedulePost } = await import('../server/publer.js');
+  await schedulePost('good-key', null, { accountId: 'acc_ig', platform: 'instagram', text: 'Half-time notes.', mediaId: 'media_1', mediaType: 'video' });
+  const reel = fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.instagram;
+  assert.equal(reel.type, 'video');
+  assert.deepEqual(reel.details, { type: 'reel', feed: true });
+  await schedulePost('good-key', null, { accountId: 'acc_ig', platform: 'instagram', text: 'A card.', mediaId: 'media_2', mediaType: 'photo' });
+  assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.instagram.details, undefined, 'a photo is not a reel');
 });
