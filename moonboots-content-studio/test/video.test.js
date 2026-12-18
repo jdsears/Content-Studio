@@ -294,6 +294,8 @@ test('with narration and a voice the clip has sound; without a voice it is the s
   const silent = await renderClip(spec, { fetchImage: async () => screen, voiceReady: false, speakImpl: async () => { throw new Error('must not be asked'); } });
   assert.equal(silent.voiced, false);
   assert.equal(silent.durationSec, Math.round(timeline(2).total * 10) / 10);
+  const refused = await renderClip(spec, { fetchImage: async () => screen, voiceReady: true, speakImpl: async () => { throw new Error('ElevenLabs is down'); } });
+  assert.equal(refused.voiced, false, 'a failed voiceover still gives a silent clip');
   const silentStreams = streams(silent.buffer);
   if (silentStreams) assert.deepEqual(silentStreams, ['video']);
 });

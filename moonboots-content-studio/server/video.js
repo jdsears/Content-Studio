@@ -267,7 +267,10 @@ export async function renderClip(input, { fetchImage = fetchScreen, speakImpl = 
   const spec = validateSpec(input);
   const { width, height } = VIDEO_SIZES[spec.platform];
   // Spoken when there is narration and a voice; the closing line is said over the end card
-  const voice = spec.narration && voiceReady ? await speakImpl([...spec.narration, spec.cta]) : null;
+  // If the voice can't be made (a bad key, ElevenLabs down), the clip is still made, silent
+  const voice = spec.narration && voiceReady
+    ? await speakImpl([...spec.narration, spec.cta]).catch(error => { console.warn('[videos] No voiceover, making it silent:', error.message); return null; })
+    : null;
   const plan = voice ? voicedTimeline(voice.times) : timeline(spec.lines.length);
   const layout = layoutLines(spec.lines, width, height);
   const device = await framedScreen(await fetchImage(spec.screenUrl), width);
