@@ -234,7 +234,7 @@ function frameSvg({ width, height, t, plan, layout, cta }) {
 }
 
 // The end card, at a given opacity, as SVG
-function endCardSvg({ width, height, opacity, cta }) {
+export function endCardSvg({ width, height, opacity, cta }) {
   const { navy, green, white } = TOUCHLINE_COLOURS;
   const bold = interFont(700);
   const regular = interFont(400);
