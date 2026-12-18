@@ -51,10 +51,10 @@ function makeVideo(workspace, spec) {
   renderChain = run.catch(() => {});
   return run.then(clip => videos.put(workspace.id, clip.buffer, sketch ? {
     platform: spec.platform, kind: 'sketch', title: spec.title || null, scenes: spec.scenes, signoff: spec.signoff || null,
-    duration_sec: clip.durationSec, voiced: clip.voiced, width: clip.width, height: clip.height,
+    duration_sec: clip.durationSec, voiced: clip.voiced, voice_model: clip.voiceModel || null, voice: clip.voice || null, width: clip.width, height: clip.height,
   } : {
     platform: spec.platform, lines: spec.lines, screen_url: spec.screenUrl, cta: spec.cta || null, duration_sec: clip.durationSec,
-    narration: spec.narration || null, voiced: clip.voiced, width: clip.width, height: clip.height,
+    narration: spec.narration || null, voiced: clip.voiced, voice_model: clip.voiceModel || null, voice: clip.voice || null, width: clip.width, height: clip.height,
   }));
 }
 let ffmpegReady = null;
@@ -1474,15 +1474,17 @@ const publicBase = req => (process.env.PUBLIC_URL || `${req.protocol}://${req.ge
 
 app.post('/api/videos', async (req, res) => {
   try {
-    const { platform = 'facebook', lines, screenUrl, cta, narration, kind, title, scenes, signoff, music } = req.body || {};
+    const { platform = 'facebook', lines, screenUrl, cta, narration, kind, title, scenes, signoff, music, voice } = req.body || {};
     const saved = await makeVideo(req.workspace, kind === 'sketch'
-      ? { kind, platform, title, scenes, signoff, music }
-      : { platform, lines, screenUrl, cta, narration });
+      ? { kind, platform, title, scenes, signoff, music, voice }
+      : { platform, lines, screenUrl, cta, narration, voice });
     res.json({
       id: saved.id,
       url: `${publicBase(req)}/api/videos/${saved.id}.mp4`,
       durationSec: saved.duration_sec,
       voiced: Boolean(saved.voiced),
+      voice: saved.voice || null,
+      voiceModel: saved.voice_model || null,
       bytes: saved.bytes,
     });
   } catch (error) {
@@ -1502,6 +1504,10 @@ app.get('/api/videos/:file', async (req, res) => {
   try {
     const buffer = await videos.read(id);
     if (!buffer) return res.status(404).json({ error: 'Video not found' });
+    // Who spoke it and on which speech model, for checking a clip without opening Content Studio
+    const made = await videos.meta(id).catch(() => null);
+    if (made?.voice) res.set('X-Voice', String(made.voice));
+    if (made?.voice_model) res.set('X-Voice-Model', String(made.voice_model));
     sendVideo(req, res, buffer);
   } catch (error) {
     res.status(500).json({ error: error.message });
