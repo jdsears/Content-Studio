@@ -47,7 +47,7 @@ function makeVideo(workspace, spec) {
   renderChain = run.catch(() => {});
   return run.then(clip => videos.put(workspace.id, clip.buffer, {
     platform: spec.platform, lines: spec.lines, screen_url: spec.screenUrl, cta: spec.cta || null, duration_sec: clip.durationSec,
-    narration: spec.narration || null, voiced: clip.voiced,
+    narration: spec.narration || null, voiced: clip.voiced, width: clip.width, height: clip.height,
   }));
 }
 let ffmpegReady = null;
