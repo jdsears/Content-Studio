@@ -8,6 +8,7 @@ import { TOUCHLINE_COLOURS, touchlineMarkSvg, checkContent } from '../shared/bra
 import { interFont, drawable, wrapLines, textPath } from './cards.js';
 import { VideoError, ffmpegPath, endCardSvg } from './video.js';
 import { speak, voiceConfigured, VOICES } from './voiceover.js';
+import { measureLufs, gainFor } from './loudness.js';
 import { FOOTAGE, MUSIC, CLIP_SECONDS, clipPath, musicPath } from './footage.js';
 
 // ============ SKETCH REELS (Touchline) ============
@@ -28,9 +29,10 @@ const DEFAULT_SIGNOFF = "Grassroots football. We wouldn't swap it.";
 export const VOICE_LUFS = -16;
 export const MUSIC_LUFS = -36;
 export const AMBIENT_LUFS = -40;
-export const voiceFilter = `loudnorm=I=${VOICE_LUFS}:TP=-1.5:LRA=11`;
-// (levelled first, then turned down: loudnorm itself can't aim that low)
-export const musicFilter = `loudnorm=I=-24:TP=-2:LRA=7,volume=${MUSIC_LUFS + 24}dB`;
+// A measured, fixed volume change for each sound (see loudness.js for why not loudnorm).
+// The limiter only catches the odd peak after the voice is turned up.
+export const voiceFilter = gain => `volume=${gain}dB,alimiter=limit=0.84:level=disabled`;
+export const quietFilter = gain => `volume=${gain}dB`;
 
 const tidy = text => String(text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -114,7 +116,7 @@ const run = (args) => new Promise((resolve, reject) => {
  * Render a sketch. Returns { buffer (MP4), durationSec, width, height, voiced: true }.
  * A sketch is nothing without its voice, so no voice is an error (503), not a silent clip.
  */
-export async function renderSketch(input, { speakImpl = speak, voiceReady = voiceConfigured() } = {}) {
+export async function renderSketch(input, { speakImpl = speak, voiceReady = voiceConfigured(), measureImpl = measureLufs } = {}) {
   const spec = validateSketch(input);
   const missing = spec.scenes.find(s => !existsSync(clipPath(s.clip)));
   if (missing) throw new VideoError(`The clip "${missing.clip}" is not on this server`, 503);
@@ -142,6 +144,11 @@ export async function renderSketch(input, { speakImpl = speak, voiceReady = voic
     const endFile = await write('end.png', await sharp(Buffer.from(endCardSvg({ width: WIDTH, height: HEIGHT, opacity: 1, cta: spec.signoff.line }))).flatten({ background: TOUCHLINE_COLOURS.navy }).png().toBuffer());
     const bed = musicPath(spec.music);
     const withMusic = bed && existsSync(bed);
+    // Measure each sound once, then set its level with a plain volume change
+    const voiceGain = gainFor(await measureImpl(voiceFile), VOICE_LUFS, 6);
+    const musicGain = withMusic ? gainFor(await measureImpl(bed), MUSIC_LUFS, -22) : 0;
+    const clipGains = [];
+    for (const s of spec.scenes) clipGains.push(gainFor(await measureImpl(clipPath(s.clip)), AMBIENT_LUFS, -20));
 
     // Inputs: the clips, the end card, the overlays, the voice, then the music
     const args = ['-v', 'error', '-y'];
@@ -161,15 +168,15 @@ export async function renderSketch(input, { speakImpl = speak, voiceReady = voic
       filters.push(`[${i}:v]setpts=${scene.speed.toFixed(4)}*PTS,scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,crop=${WIDTH}:${HEIGHT},setsar=1,fps=${FPS},tpad=stop_mode=clone:stop_duration=6,trim=0:${d},setpts=PTS-STARTPTS[c${i}]`);
       filters.push(`[${overlayIn(i)}:v]format=rgba,fps=${FPS},trim=0:${d},setpts=PTS-STARTPTS[o${i}]`);
       filters.push(`[c${i}][o${i}]overlay=shortest=1,format=yuv420p[s${i}]`);
-      filters.push(`[${i}:a]atempo=${(1 / scene.speed).toFixed(4)},apad,atrim=0:${d},asetpts=N/SR/TB[a${i}]`);
+      filters.push(`[${i}:a]atempo=${(1 / scene.speed).toFixed(4)},${quietFilter(clipGains[i])},apad,atrim=0:${d},asetpts=N/SR/TB[a${i}]`);
     });
     filters.push(`[${endIn}:v]scale=${WIDTH}:${HEIGHT},setsar=1,fps=${FPS},format=yuv420p,fade=t=in:st=0:d=0.35[e]`);
     filters.push(`${plan.scenes.map((_, i) => `[s${i}]`).join('')}[e]concat=n=${count + 1}:v=1:a=0[v]`);
-    filters.push(`${plan.scenes.map((_, i) => `[a${i}]`).join('')}concat=n=${count}:v=0:a=1,loudnorm=I=-24:TP=-2:LRA=7,volume=${AMBIENT_LUFS + 24}dB,apad[amb]`);
-    filters.push(`[${voiceIn}:a]${voiceFilter},adelay=${Math.round(LEAD * 1000)}:all=1,apad[vo]`);
+    filters.push(`${plan.scenes.map((_, i) => `[a${i}]`).join('')}concat=n=${count}:v=0:a=1,apad[amb]`);
+    filters.push(`[${voiceIn}:a]${voiceFilter(voiceGain)},adelay=${Math.round(LEAD * 1000)}:all=1,apad[vo]`);
     const total = plan.total.toFixed(3);
     if (withMusic) {
-      filters.push(`[${musicIn}:a]atrim=0:${(plan.total + 1).toFixed(3)},${musicFilter},afade=t=out:st=${Math.max(0, plan.total - 1.8).toFixed(3)}:d=1.7[mu]`);
+      filters.push(`[${musicIn}:a]atrim=0:${(plan.total + 1).toFixed(3)},${quietFilter(musicGain)},afade=t=out:st=${Math.max(0, plan.total - 1.8).toFixed(3)}:d=1.7[mu]`);
       filters.push(`[amb][vo][mu]amix=inputs=3:normalize=0,atrim=0:${total}[a]`);
     } else {
       filters.push(`[amb][vo]amix=inputs=2:normalize=0,atrim=0:${total}[a]`);

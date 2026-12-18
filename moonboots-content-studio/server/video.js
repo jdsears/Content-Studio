@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { TOUCHLINE_COLOURS, touchlineMarkSvg, checkContent } from '../shared/brand.js';
 import { interFont, drawable, wrapLines, textPath } from './cards.js';
 import { speak, voiceConfigured, VOICES } from './voiceover.js';
+import { measureLufs, gainFor } from './loudness.js';
 
 // ============ SHORT BRANDED VIDEOS (Touchline) ============
 // A 9 to 13 second clip in Touchline's look, made from a few lines of text and
@@ -286,11 +287,13 @@ export async function renderClip(input, { fetchImage = fetchScreen, speakImpl = 
   const out = `${stem}.mp4`;
   const voiceFile = voice ? `${stem}.mp3` : null;
   if (voiceFile) await fs.writeFile(voiceFile, voice.audio);
+  // A measured, fixed volume change brings the voice to a clear level (see loudness.js)
+  const voiceGain = voiceFile ? gainFor(await measureLufs(voiceFile), -16, 6) : 0;
   const ffmpeg = spawn(ffmpegPath(), [
     '-v', 'error', '-y',
     '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${width}x${height}`, '-r', String(FPS), '-i', '-',
     // The voice, brought up to the loudness phones expect (it arrives very quiet) and padded with silence to the end of the picture
-    ...(voiceFile ? ['-i', voiceFile, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11,apad', '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-t', plan.total.toFixed(3)] : []),
+    ...(voiceFile ? ['-i', voiceFile, '-af', `volume=${voiceGain}dB,alimiter=limit=0.84:level=disabled,apad`, '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-t', plan.total.toFixed(3)] : []),
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '22',
     '-movflags', '+faststart', out,
   ], { stdio: ['pipe', 'ignore', 'pipe'] });
