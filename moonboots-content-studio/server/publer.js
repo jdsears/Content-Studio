@@ -95,8 +95,8 @@ async function request(apiKey, path, { method = 'GET', workspaceId, body, query,
 
 // ============ ACCOUNTS ============
 
-const NETWORK_TO_PLATFORM = { linkedin: 'linkedin', facebook: 'facebook', instagram: 'instagram', twitter: 'x', x: 'x' };
-const PLATFORM_TO_NETWORK = { linkedin: 'linkedin', facebook: 'facebook', instagram: 'instagram', x: 'twitter' };
+const NETWORK_TO_PLATFORM = { linkedin: 'linkedin', facebook: 'facebook', instagram: 'instagram', twitter: 'x', x: 'x', tiktok: 'tiktok' };
+const PLATFORM_TO_NETWORK = { linkedin: 'linkedin', facebook: 'facebook', instagram: 'instagram', x: 'twitter', tiktok: 'tiktok' };
 
 // Publer account types, in words people recognise
 const ACCOUNT_KINDS = {
@@ -108,6 +108,7 @@ const ACCOUNT_KINDS = {
   ig_creator: 'Instagram creator',
   ig_personal: 'Instagram personal',
   twitter: 'X',
+  tiktok: 'TikTok',
 };
 
 function platformOfAccount(acc) {
@@ -273,6 +274,8 @@ export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platf
   // On Facebook only a full-height (9:16) clip is a reel; the squarer ones stay ordinary videos.
   if (mediaId && kind === 'video' && network === 'instagram') networkContent.details = { type: 'reel', feed: true };
   if (mediaId && kind === 'video' && network === 'facebook' && tall) networkContent.details = { type: 'reel' };
+  // TikTok wants its own options spelt out: public, with comments, duets and stitches allowed
+  if (network === 'tiktok') networkContent.details = { privacy: 'PUBLIC_TO_EVERYONE', comment: true, duet: true, stitch: true, promotional: false, paid: false };
 
   const data = await request(apiKey, '/posts/schedule', {
     method: 'POST',
