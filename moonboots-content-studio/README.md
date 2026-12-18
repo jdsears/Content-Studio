@@ -37,6 +37,8 @@ Posts are written with Claude, published through Publer (LinkedIn, Facebook, Ins
 | `TOUCHLINE_API_KEY` | For Touchline HQ | The key Marcus sends as `Authorization: Bearer <key>`. |
 | `MOONBOOTS_API_KEY` | No | Only if something outside the app posts to MoonBoots. |
 | `TOUCHLINE_PUBLER_API_KEY`, `MOONBOOTS_PUBLER_API_KEY` | Recommended | Each workspace's Publer key. Used before any key saved in Settings, so publishing keeps working even if saved settings are lost. One per workspace, so a brand never posts with another brand's key. |
+| `ELEVENLABS_API_KEY` | For voiced videos | An ElevenLabs key with the **Text to Speech** permission. With it, a video that comes with narration is spoken and timed to the voice. Without it, videos are silent as before. `/api/health` shows `"voiceover": true` when it is set. |
+| `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL_ID` | No | The voice (default: Laura, a calm British voice) and the speech model (default `eleven_multilingual_v2`). |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | No | Use Supabase for storage instead of a Volume. Run `supabase/content_studio_store.sql` first. |
 
 Storage: attach a Railway Volume (mount path `/data`). Railway tells the app where it is. Settings, keys, posts (drafts included) and images all live there. Without a Volume or Supabase, they are lost on every deploy; `/api/health` shows `"persistent": false` when that is the case. Drafts used to be kept in the browser; any still there are moved to the server the next time the app opens.

@@ -6,18 +6,24 @@ import { join } from 'path';
 import crypto from 'crypto';
 import { TOUCHLINE_COLOURS, touchlineMarkSvg, checkContent } from '../shared/brand.js';
 import { interFont, drawable, wrapLines, textPath } from './cards.js';
+import { speak, voiceConfigured } from './voiceover.js';
 
 // ============ SHORT BRANDED VIDEOS (Touchline) ============
 // A 9 to 13 second clip in Touchline's look, made from a few lines of text and
 // one real Touchline screen: the lines build up, the screen rises into view in
 // a phone (or a browser frame for wide screens), then an end card with the
-// link. Silent, so it works with the sound off, which is how most people
-// scroll. Frames are drawn with the same fonts as the image cards and joined
+// link. Frames are drawn with the same fonts as the image cards and joined
 // into an MP4 with ffmpeg.
+//
+// Silent by default. When the spec carries narration and a voice is set up
+// (server/voiceover.js), the clip is spoken and timed to the voice instead:
+// each line appears as it is said, and the clip runs 15 to 30 seconds. The
+// words are still on screen, so it works with the sound off too.
+// Instagram clips are 9:16, the shape of a reel.
 
 export const VIDEO_SIZES = {
   facebook: { width: 1080, height: 1350 },
-  instagram: { width: 1080, height: 1350 },
+  instagram: { width: 1080, height: 1920 },
   linkedin: { width: 1080, height: 1350 },
 };
 const FPS = 30;
@@ -49,20 +55,28 @@ const easeOut = t => 1 - Math.pow(1 - Math.min(Math.max(t, 0), 1), 3);
 const clamp01 = t => Math.min(Math.max(t, 0), 1);
 
 /** Check what a clip is asked to show. Pure. Returns the cleaned spec or throws. */
-export function validateSpec({ platform = 'facebook', lines, screenUrl, cta } = {}) {
+export function validateSpec({ platform = 'facebook', lines, screenUrl, cta, narration } = {}) {
   if (!VIDEO_SIZES[platform]) throw new VideoError(`Videos are for ${Object.keys(VIDEO_SIZES).join(', ')}`);
   const clean = (Array.isArray(lines) ? lines : []).map(l => String(l || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
   if (clean.length < 2 || clean.length > 4) throw new VideoError('A video needs 2 to 4 lines of text');
   if (clean.some(l => l.length > 70)) throw new VideoError('Keep each line under 70 characters so it can be read in time');
   const ctaLine = String(cta || 'Your first month of Pro is free.').replace(/\s+/g, ' ').trim().slice(0, 60);
-  const problems = [...clean, ctaLine].flatMap(text => checkContent('touchline', text));
+  // Narration is optional: one spoken sentence for each line, then one said while the screen is up
+  let spoken = null;
+  if (narration !== undefined && narration !== null) {
+    spoken = (Array.isArray(narration) ? narration : []).map(l => String(l || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    if (spoken.length !== clean.length + 1) throw new VideoError(`Narration needs ${clean.length + 1} parts: one for each line, then one for the screen`);
+    if (spoken.some(l => l.length > 220)) throw new VideoError('Keep each part of the narration under 220 characters');
+    if (spoken.some(l => /https?:\/\/|www\.|#\w/i.test(l))) throw new VideoError('Links and hashtags cannot be spoken');
+  }
+  const problems = [...clean, ctaLine, ...(spoken || [])].flatMap(text => checkContent('touchline', text));
   if (problems.length) throw new VideoError(`Not allowed on screen: ${problems.map(p => p.message).join('; ')}`);
   let url;
   try { url = new URL(String(screenUrl || '')); } catch { throw new VideoError('screenUrl must be a link to a Touchline screen'); }
   if (url.protocol !== 'https:' || !SCREEN_HOSTS.includes(url.hostname.toLowerCase())) {
     throw new VideoError(`Screens must come from ${SCREEN_HOSTS.join(' or ')}`);
   }
-  return { platform, lines: clean, screenUrl: url.toString(), cta: ctaLine };
+  return { platform, lines: clean, screenUrl: url.toString(), cta: ctaLine, narration: spoken };
 }
 
 /** The clip's timeline in seconds, from the number of lines. Pure. */
@@ -72,6 +86,19 @@ export function timeline(lineCount) {
   const screen = lines[lineCount - 1] + 1.2;
   const end = screen + 3.4;
   return { lines, screen, end, total: end + 2.4 };
+}
+
+/**
+ * The timeline of a spoken clip, from when each part is said. Pure.
+ * times: [{ start, end }] for each line, then the screen, then the closing line.
+ */
+export function voicedTimeline(times) {
+  const lineCount = times.length - 2;
+  const lead = 0.15; // words land a beat before they are heard
+  const lines = times.slice(0, lineCount).map((t, i) => Math.max(0.2 + i * 0.4, t.start - lead));
+  const screen = Math.max(lines[lineCount - 1] + 0.8, times[lineCount].start - lead);
+  const end = Math.max(screen + 2, times[lineCount + 1].start - 0.25);
+  return { lines, screen, end, total: Math.max(end + 2.2, times[lineCount + 1].end + 1) };
 }
 
 async function fetchScreen(url) {
@@ -134,13 +161,15 @@ export async function framedScreen(buffer, width) {
 }
 
 // Text layout for the lines, worked out once
-function layoutLines(lines, width) {
+function layoutLines(lines, width, frameHeight) {
   const bold = interFont(700);
   const pad = Math.round(width * 0.085);
   const maxWidth = width - pad * 2;
-  const top = 250;
-  const bottom = 640;
-  let size = 76;
+  // A reel is taller, and Instagram covers its top and bottom with its own buttons
+  const tall = frameHeight > 1500;
+  const top = tall ? 400 : 250;
+  const bottom = tall ? 900 : 640;
+  let size = tall ? 84 : 76;
   const wrap = s => lines.map(l => wrapLines(bold, drawable(bold, l), s, maxWidth));
   let wrapped = wrap(size);
   const height = (w, s) => w.reduce((n, rows) => n + rows.length * s * 1.16, 0) + (w.length - 1) * s * 0.42;
@@ -154,7 +183,7 @@ function layoutLines(lines, width) {
     blocks.push({ rows, y });
     y += rows.length * size * 1.16 + size * 0.42;
   }
-  return { bold, pad, size, blocks };
+  return { bold, pad, size, blocks, tall };
 }
 
 // One frame's text and branding as SVG
@@ -180,6 +209,7 @@ function frameSvg({ width, height, t, plan, layout, cta }) {
   const brandOpacity = easeOut(t / 0.4);
   parts.push(`<g opacity="${brandOpacity.toFixed(3)}"><g transform="translate(${pad} 92) scale(1.45)">${touchlineMarkSvg(white)}</g>`
     + textPath(regular, 'Touchline', pad + 108, 138, 44, white) + '</g>');
+  if (layout.tall) parts[parts.length - 1] = `<g transform="translate(0 150)">${parts[parts.length - 1]}</g>`;
 
   // Accent bar grows with the first line
   const accent = easeOut((t - plan.lines[0]) / 0.5);
@@ -198,7 +228,7 @@ function frameSvg({ width, height, t, plan, layout, cta }) {
 
   // Footer link until the screen comes up over it
   const footer = 1 - clamp01((t - plan.screen) / 0.3);
-  if (footer > 0) parts.push(`<g opacity="${footer.toFixed(3)}">${textPath(semibold, 'touchline.xyz', pad, height - 70, 30, green)}</g>`);
+  if (footer > 0) parts.push(`<g opacity="${footer.toFixed(3)}">${textPath(semibold, 'touchline.xyz', pad, height - (layout.tall ? 360 : 70), 30, green)}</g>`);
   void cta;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${parts.join('')}</svg>`;
 }
@@ -233,20 +263,27 @@ function endCardSvg({ width, height, opacity, cta }) {
  * Render a clip. Returns { buffer (MP4), durationSec, width, height }.
  * spec: { platform, lines: [2-4 strings], screenUrl (a touchline.xyz image), cta? }
  */
-export async function renderClip(input, { fetchImage = fetchScreen } = {}) {
+export async function renderClip(input, { fetchImage = fetchScreen, speakImpl = speak, voiceReady = voiceConfigured() } = {}) {
   const spec = validateSpec(input);
   const { width, height } = VIDEO_SIZES[spec.platform];
-  const plan = timeline(spec.lines.length);
-  const layout = layoutLines(spec.lines, width);
+  // Spoken when there is narration and a voice; the closing line is said over the end card
+  const voice = spec.narration && voiceReady ? await speakImpl([...spec.narration, spec.cta]) : null;
+  const plan = voice ? voicedTimeline(voice.times) : timeline(spec.lines.length);
+  const layout = layoutLines(spec.lines, width, height);
   const device = await framedScreen(await fetchImage(spec.screenUrl), width);
-  const restingTop = Math.min(700, height - Math.round(device.height * (device.portrait ? 0.5 : 1)) - 60);
+  const restingTop = Math.min(layout.tall ? 980 : 700, height - Math.round(device.height * (device.portrait ? 0.5 : 1)) - 60);
   const left = Math.round((width - device.width) / 2);
   const frames = Math.round(plan.total * FPS);
 
-  const out = join(tmpdir(), `clip-${crypto.randomBytes(6).toString('hex')}.mp4`);
+  const stem = join(tmpdir(), `clip-${crypto.randomBytes(6).toString('hex')}`);
+  const out = `${stem}.mp4`;
+  const voiceFile = voice ? `${stem}.mp3` : null;
+  if (voiceFile) await fs.writeFile(voiceFile, voice.audio);
   const ffmpeg = spawn(ffmpegPath(), [
     '-v', 'error', '-y',
     '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${width}x${height}`, '-r', String(FPS), '-i', '-',
+    // The voice, padded with silence to the end of the picture
+    ...(voiceFile ? ['-i', voiceFile, '-af', 'apad', '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-t', plan.total.toFixed(3)] : []),
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '22',
     '-movflags', '+faststart', out,
   ], { stdio: ['pipe', 'ignore', 'pipe'] });
@@ -308,11 +345,12 @@ export async function renderClip(input, { fetchImage = fetchScreen } = {}) {
     ffmpeg.stdin.end();
     await finished;
     const buffer = await fs.readFile(out);
-    return { buffer, durationSec: Math.round(plan.total * 10) / 10, width, height };
+    return { buffer, durationSec: Math.round(plan.total * 10) / 10, width, height, voiced: Boolean(voice) };
   } catch (error) {
     try { ffmpeg.kill('SIGKILL'); } catch { /* already gone */ }
     throw error;
   } finally {
     fs.unlink(out).catch(() => {});
+    if (voiceFile) fs.unlink(voiceFile).catch(() => {});
   }
 }

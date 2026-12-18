@@ -15,6 +15,7 @@ import { createEngagementService } from './server/engagement.js';
 import { checkContent, prepareForPublishing } from './shared/brand.js';
 import { makePostImage } from './server/cards.js';
 import { renderClip, ffmpegAvailable } from './server/video.js';
+import { voiceConfigured } from './server/voiceover.js';
 import { createVideoStore, sendVideo, VIDEO_ID } from './server/videos.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -46,6 +47,7 @@ function makeVideo(workspace, spec) {
   renderChain = run.catch(() => {});
   return run.then(clip => videos.put(workspace.id, clip.buffer, {
     platform: spec.platform, lines: spec.lines, screen_url: spec.screenUrl, cta: spec.cta || null, duration_sec: clip.durationSec,
+    narration: spec.narration || null, voiced: clip.voiced,
   }));
 }
 let ffmpegReady = null;
@@ -1465,12 +1467,13 @@ const publicBase = req => (process.env.PUBLIC_URL || `${req.protocol}://${req.ge
 
 app.post('/api/videos', async (req, res) => {
   try {
-    const { platform = 'facebook', lines, screenUrl, cta } = req.body || {};
-    const saved = await makeVideo(req.workspace, { platform, lines, screenUrl, cta });
+    const { platform = 'facebook', lines, screenUrl, cta, narration } = req.body || {};
+    const saved = await makeVideo(req.workspace, { platform, lines, screenUrl, cta, narration });
     res.json({
       id: saved.id,
       url: `${publicBase(req)}/api/videos/${saved.id}.mp4`,
       durationSec: saved.duration_sec,
+      voiced: Boolean(saved.voiced),
       bytes: saved.bytes,
     });
   } catch (error) {
@@ -1628,6 +1631,7 @@ app.get('/api/health', async (req, res) => {
     supabase: !!supabase,
     storage: await storageStatus(),
     video: ffmpegReady,
+    voiceover: voiceConfigured(),
   });
 });
 
