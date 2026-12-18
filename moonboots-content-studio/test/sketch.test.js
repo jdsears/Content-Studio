@@ -70,3 +70,11 @@ test('a sketch renders to a 9:16 MP4 with sound; with no voice it is refused, no
   await assert.rejects(renderSketch({ scenes: SCENES }, { voiceReady: false, speakImpl }), e => e.status === 503 && /needs a voice/.test(e.message));
   await assert.rejects(renderSketch({ scenes: SCENES }, { voiceReady: true, speakImpl: async () => { throw new Error('ElevenLabs is down'); } }), e => e.status === 503 && /ElevenLabs is down/.test(e.message));
 });
+
+test('the voice sits far above the music and the background sound, whatever loudness they arrive at', async () => {
+  const { VOICE_LUFS, MUSIC_LUFS, AMBIENT_LUFS, voiceFilter, musicFilter } = await import('../server/sketch.js');
+  assert.ok(VOICE_LUFS - MUSIC_LUFS >= 18, 'music at least 18 LU under the voice');
+  assert.ok(MUSIC_LUFS > AMBIENT_LUFS, 'background sound under the music');
+  assert.match(voiceFilter, /loudnorm=I=-16/);
+  assert.match(musicFilter, /loudnorm=I=-24.*volume=-12dB/);
+});

@@ -311,17 +311,18 @@ test('an Instagram video is sent to Publer as a reel that also shows in the feed
   assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.instagram.details, undefined, 'a photo is not a reel');
 });
 
-test('a reel made for Instagram also posts to Facebook as a reel; an ordinary Facebook clip does not', async () => {
+test('a reel made for Instagram also posts to Facebook, as a plain video (the Page refused reels)', async () => {
   const { schedulePost } = await import('../server/publer.js');
   await schedulePost('good-key', null, { accountId: 'acc_fb', platform: 'facebook', text: 'Half-time notes.', mediaId: 'media_3', mediaType: 'video', tall: true });
-  assert.deepEqual(fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.facebook.details, { type: 'reel' });
+  assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.facebook.type, 'video');
+  assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.facebook.details, undefined);
 
   // Through the post service: the same clip John approved for Instagram, sent to Facebook
   const reel = await videos.put('touchline', Buffer.from('fake reel'), { platform: 'instagram', width: 1080, height: 1920 });
   const mirrored = await service.createScheduledPost(workspace, { platform: 'facebook', content: 'Half-time notes, on Facebook too.', videoId: reel.id, source: 'marcus-cmo' });
   assert.equal(mirrored.status, 'scheduled');
   assert.equal(mirrored.video_id, reel.id, 'the same clip, not a new render');
-  assert.deepEqual(fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.facebook.details, { type: 'reel' });
+  assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.facebook.details, undefined);
 
   const square = await videos.put('touchline', Buffer.from('fake clip'), { platform: 'facebook', width: 1080, height: 1350 });
   await service.createScheduledPost(workspace, { platform: 'facebook', content: 'An ordinary Facebook video about fixtures.', videoId: square.id, source: 'marcus-cmo' });
@@ -428,4 +429,49 @@ test('the newest follower count is found whatever shape Publer sends the chart i
   assert.equal(readFollowerCount({ data: [] }), null);
   assert.equal(readFollowerCount(null), null);
   assert.equal(readFollowerCount({ latest: 0 }), 0, 'a new account really has none');
+});
+
+// ============ PHOTO CAROUSELS ============
+
+const SLIDES = [
+  { heading: 'Five things every under-nines coach learns in week one', body: '' },
+  { heading: 'Nobody listens to a team talk longer than thirty seconds', body: 'Say one thing. Then let them play.' },
+  { heading: 'The best drill is a small game', body: 'Three against three gives every child ten times the touches of a line.' },
+  { heading: 'Save this for Saturday morning', body: 'More from the touchline every week.' },
+];
+
+test('a carousel needs 3 to 8 slides with short words, and each slide draws as a branded card', async () => {
+  const { validateSlides, renderSlides, SLIDE_SIZE } = await import('../server/slides.js');
+  assert.equal(validateSlides(SLIDES).length, 4);
+  assert.throws(() => validateSlides(SLIDES.slice(0, 2)), /3 to 8 slides/);
+  assert.throws(() => validateSlides([...SLIDES.slice(0, 3), { heading: 'x'.repeat(71) }]), /heading/);
+  assert.throws(() => validateSlides([...SLIDES.slice(0, 3), { heading: 'More at https://touchline.xyz' }]), /caption, not on a slide/);
+  assert.throws(() => validateSlides([...SLIDES.slice(0, 3), { heading: 'We are the only app for this' }]), /Not allowed on a slide/);
+  const pngs = await renderSlides(SLIDES);
+  assert.equal(pngs.length, 4);
+  const meta = await sharp(pngs[0]).metadata();
+  assert.deepEqual([meta.width, meta.height, meta.format], [SLIDE_SIZE.width, SLIDE_SIZE.height, 'png']);
+});
+
+test('a carousel goes to Instagram as one photo post with every slide, and to TikTok with a title and music', async () => {
+  const insta = await service.createScheduledPost(workspace, { platform: 'instagram', content: 'Five things from week one. Which did you learn the hard way?', slides: SLIDES, generateImage: true, source: 'marcus-cmo' });
+  assert.equal(insta.status, 'scheduled');
+  const sent = fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.instagram;
+  assert.equal(sent.type, 'photo');
+  assert.equal(sent.media.length, 4);
+  assert.ok(sent.media.every(m => m.type === 'photo' && m.id));
+  assert.equal(sent.details, undefined, 'not a reel');
+
+  const tiktok = await service.createScheduledPost(workspace, { platform: 'tiktok', content: 'Five things from week one, for TikTok.', slides: SLIDES, source: 'marcus-cmo' });
+  assert.equal(tiktok.status, 'scheduled');
+  const tt = fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.tiktok;
+  assert.equal(tt.type, 'photo');
+  assert.equal(tt.media.length, 4);
+  assert.equal(tt.title, 'Five things every under-nines coach learns in week one');
+  assert.equal(tt.details.auto_add_music, true);
+  assert.equal('duet' in tt.details, false, 'duet and stitch are for videos');
+
+  await assert.rejects(service.createScheduledPost(workspace, { platform: 'linkedin', content: 'x', slides: SLIDES, source: 'marcus-cmo' }), /Carousels are for/);
+  const reel = await videos.put('touchline', Buffer.from('v'), { platform: 'instagram', width: 1080, height: 1920 });
+  await assert.rejects(service.createScheduledPost(workspace, { platform: 'instagram', content: 'x', slides: SLIDES, videoId: reel.id, source: 'marcus-cmo' }), /no video or image link/);
 });
