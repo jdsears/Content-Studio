@@ -78,3 +78,15 @@ test('the voice sits far above the music and the background sound, whatever loud
   assert.match(voiceFilter, /loudnorm=I=-16/);
   assert.match(musicFilter, /loudnorm=I=-24.*volume=-12dB/);
 });
+
+test('stray web code in a script is never spoken or shown', async () => {
+  const { validateSketch } = await import('../server/sketch.js');
+  const { plainWords } = await import('../server/voiceover.js');
+  assert.equal(plainWords('It weighs about a small car.</br>'), 'It weighs about a small car.');
+  const spec = validateSketch({ title: 'Three things', scenes: [
+    { clip: 'goalposts', heading: 'The goal.<br>', say: 'Heavy.</br>' },
+    { clip: 'kit-bag', heading: 'The bag.', say: 'One sock.' },
+  ] });
+  assert.equal(spec.scenes[0].say, 'Heavy.');
+  assert.equal(spec.scenes[0].heading, 'The goal.');
+});

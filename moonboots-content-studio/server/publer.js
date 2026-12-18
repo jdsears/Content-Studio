@@ -291,8 +291,9 @@ export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platf
     body: {
       bulk: {
         state: 'scheduled',
-        // ai_generated makes the network show its own "made with AI" label (it only works here, on the account entry)
-        posts: [{ networks: { [network]: networkContent }, accounts: [{ id: accountId, scheduled_at: when, ...(aiGenerated ? { ai_generated: true } : {}) }] }],
+        // ai_generated makes the network show its own "made with AI" label (it only works here, on the account entry).
+        // Not on Facebook: both sketches sent there with it never arrived (18 Dec); the caption says it instead.
+        posts: [{ networks: { [network]: networkContent }, accounts: [{ id: accountId, scheduled_at: when, ...(aiGenerated && network !== 'facebook' ? { ai_generated: true } : {}) }] }],
       },
     },
   });
