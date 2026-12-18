@@ -418,3 +418,14 @@ test('a sketch is labelled as AI-generated on every channel; a product clip is n
   await service.createScheduledPost(workspace, { platform: 'facebook', content: 'Match day mode, a real product screen.', videoId: demo.id, source: 'marcus-cmo' });
   assert.equal('ai_generated' in fake.state.scheduleCalls.at(-1).bulk.posts[0].accounts[0], false);
 });
+
+test('the newest follower count is found whatever shape Publer sends the chart in', async () => {
+  const { readFollowerCount } = await import('../server/publer.js');
+  assert.equal(readFollowerCount(316), 316);
+  assert.equal(readFollowerCount({ summary: { total: 316, latest: 318 } }), 318);
+  assert.equal(readFollowerCount({ series: [{ date: '2026-12-07', value: 310 }, { date: '2026-12-14', value: 316, last_value: 317 }] }), 317);
+  assert.equal(readFollowerCount([{ value: 1 }, { value: 4 }]), 4);
+  assert.equal(readFollowerCount({ data: [] }), null);
+  assert.equal(readFollowerCount(null), null);
+  assert.equal(readFollowerCount({ latest: 0 }), 0, 'a new account really has none');
+});
