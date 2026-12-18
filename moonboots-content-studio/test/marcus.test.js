@@ -165,7 +165,7 @@ test('generateImage attaches a card and uploads it to Publer', async () => {
 });
 
 test('bad input is refused', async () => {
-  await assert.rejects(service.createScheduledPost(workspace, { platform: 'tiktok', content: 'x' }), /platform must be one of/);
+  await assert.rejects(service.createScheduledPost(workspace, { platform: 'snapchat', content: 'x' }), /platform must be one of/);
   await assert.rejects(service.createScheduledPost(workspace, { platform: 'linkedin', content: '' }), /content is required/);
   await assert.rejects(service.createScheduledPost(workspace, { platform: 'linkedin', content: 'x', scheduleFor: 'next tuesday' }), /scheduleFor must be a date/);
 });

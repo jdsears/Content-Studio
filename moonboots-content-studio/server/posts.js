@@ -23,6 +23,9 @@ import { createImageStore, isDataUrl } from './images.js';
 // Approving any other draft sends it through the same queued -> scheduled -> published flow.
 
 export const PLATFORMS = ['linkedin', 'facebook', 'instagram', 'x'];
+// Channels that only ever carry a video sent from Touchline HQ (a reel going out again).
+// They have no drafts, image cards or settings of their own; the account is the one Publer has.
+export const VIDEO_ONLY_PLATFORMS = ['tiktok'];
 
 const COLLECTION = 'posts';
 const MINUTE = 60 * 1000;
@@ -422,9 +425,11 @@ export function createPostService({ store, getWorkspaceById, getWorkspaceSecrets
   async function createScheduledPost(workspace, input) {
     const { platform, content, pillar, generateImage = false, imageStyle, imageUrl, videoId, video, scheduleFor, source } = input || {};
 
-    if (!PLATFORMS.includes(platform)) {
-      throw new PostError(`platform must be one of: ${PLATFORMS.join(', ')}`);
+    const videoOnly = VIDEO_ONLY_PLATFORMS.includes(platform);
+    if (!PLATFORMS.includes(platform) && !videoOnly) {
+      throw new PostError(`platform must be one of: ${[...PLATFORMS, ...VIDEO_ONLY_PLATFORMS].join(', ')}`);
     }
+    if (videoOnly && !(videoId || video)) throw new PostError(`A ${platform} post needs a video`);
     if (typeof content !== 'string' || !content.trim()) {
       throw new PostError('content is required');
     }

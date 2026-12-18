@@ -327,3 +327,18 @@ test('a reel made for Instagram also posts to Facebook as a reel; an ordinary Fa
   await service.createScheduledPost(workspace, { platform: 'facebook', content: 'An ordinary Facebook video about fixtures.', videoId: square.id, source: 'marcus-cmo' });
   assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].networks.facebook.details, undefined);
 });
+
+test('a reel can go to TikTok: video only, to the TikTok account Publer has, with TikTok\'s own options', async () => {
+  await assert.rejects(service.createScheduledPost(workspace, { platform: 'tiktok', content: 'Words but no video.', source: 'marcus-cmo' }), /needs a video/);
+  await assert.rejects(service.createScheduledPost(workspace, { platform: 'snapchat', content: 'x', source: 'marcus-cmo' }), /tiktok/);
+
+  fake.state.accounts.push({ id: 'acc_tt', name: 'Touchline', provider: 'tiktok', type: 'tiktok' });
+  const reel = await videos.put('touchline', Buffer.from('fake reel for tiktok'), { platform: 'instagram', width: 1080, height: 1920 });
+  const post = await service.createScheduledPost(workspace, { platform: 'tiktok', content: 'Half-time notes, on TikTok. #grassrootsfootball', videoId: reel.id, source: 'marcus-cmo' });
+  assert.equal(post.status, 'scheduled');
+  const sent = fake.state.scheduleCalls.at(-1).bulk.posts[0];
+  assert.equal(sent.accounts[0].id, 'acc_tt');
+  assert.equal(sent.networks.tiktok.type, 'video');
+  assert.equal(sent.networks.tiktok.media[0].type, 'video');
+  assert.deepEqual(sent.networks.tiktok.details, { privacy: 'PUBLIC_TO_EVERYONE', comment: true, duet: true, stitch: true, promotional: false, paid: false });
+});
