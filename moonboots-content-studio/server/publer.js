@@ -274,8 +274,7 @@ export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platf
   if (several) networkContent.media = several.map(id => ({ id, type: 'photo' }));
   else if (mediaId) networkContent.media = [{ id: mediaId, type: kind }];
   // An Instagram video is a reel (Publer needs it said), and it shows in the profile grid too.
-  // Facebook gets a plain video post: the Page rejected the two sent as reels (18 Dec), and
-  // Facebook shows a tall video in its Reels tab either way.
+  // Facebook gets a plain video post, which is known to work; it shows a tall video in its Reels tab either way.
   if (mediaId && kind === 'video' && network === 'instagram') networkContent.details = { type: 'reel', feed: true };
   // TikTok wants its own options spelt out: public, with comments, duets and stitches allowed
   if (network === 'tiktok') networkContent.details = { privacy: 'PUBLIC_TO_EVERYONE', comment: true, duet: true, stitch: true, promotional: false, paid: false };
@@ -291,9 +290,10 @@ export async function schedulePost(apiKey, publerWorkspaceId, { accountId, platf
     body: {
       bulk: {
         state: 'scheduled',
-        // ai_generated makes the network show its own "made with AI" label (it only works here, on the account entry).
-        // Not on Facebook: both sketches sent there with it never arrived (18 Dec); the caption says it instead.
-        posts: [{ networks: { [network]: networkContent }, accounts: [{ id: accountId, scheduled_at: when, ...(aiGenerated && network !== 'facebook' ? { ai_generated: true } : {}) }] }],
+        // ai_generated makes the network show its own "AI content" label (it only works here, on the account entry).
+        // Facebook included: the posts that never arrived there on 18 Dec were down to the Page needing
+        // reconnecting in Publer, not this flag, and John had to switch the label on by hand.
+        posts: [{ networks: { [network]: networkContent }, accounts: [{ id: accountId, scheduled_at: when, ...(aiGenerated ? { ai_generated: true } : {}) }] }],
       },
     },
   });

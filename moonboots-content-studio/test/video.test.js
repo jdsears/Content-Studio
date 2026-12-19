@@ -409,10 +409,10 @@ test('the first frame of a clip already shows its first line, so the cover is ne
   assert.ok(bright > 40, `white text in the first frame (${bright} bright pixels)`);
 });
 
-test('a sketch is labelled as AI-generated on Instagram and TikTok; a product clip is not', async () => {
+test('a sketch is labelled as AI-generated on every channel; a product clip is not', async () => {
   const sketch = await videos.put('touchline', Buffer.from('fake sketch'), { platform: 'instagram', kind: 'sketch', width: 1080, height: 1920 });
   await service.createScheduledPost(workspace, { platform: 'facebook', content: 'Forty cones on Friday. A sketch for Facebook.', videoId: sketch.id, source: 'marcus-cmo' });
-  assert.equal('ai_generated' in fake.state.scheduleCalls.at(-1).bulk.posts[0].accounts[0], false, 'Facebook relies on the caption note');
+  assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].accounts[0].ai_generated, true);
   await service.createScheduledPost(workspace, { platform: 'tiktok', content: 'Forty cones on Friday. A sketch for TikTok.', videoId: sketch.id, source: 'marcus-cmo' });
   assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].accounts[0].ai_generated, true);
   const demo = await videos.put('touchline', Buffer.from('fake demo'), { platform: 'instagram', width: 1080, height: 1920 });
@@ -476,10 +476,10 @@ test('a carousel goes to Instagram as one photo post with every slide, and to Ti
   await assert.rejects(service.createScheduledPost(workspace, { platform: 'instagram', content: 'x', slides: SLIDES, videoId: reel.id, source: 'marcus-cmo' }), /no video or image link/);
 });
 
-test('the AI label is not sent to Facebook, where posts carrying it never arrived', async () => {
+test('the AI label is sent to Facebook as well as Instagram', async () => {
   const { schedulePost } = await import('../server/publer.js');
-  await schedulePost('good-key', null, { accountId: 'acc_fb', platform: 'facebook', text: 'A sketch.', mediaId: 'media_9', mediaType: 'video', tall: true, aiGenerated: true });
-  assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].accounts[0].ai_generated, undefined);
-  await schedulePost('good-key', null, { accountId: 'acc_ig', platform: 'instagram', text: 'A sketch.', mediaId: 'media_9', mediaType: 'video', tall: true, aiGenerated: true });
-  assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].accounts[0].ai_generated, true);
+  for (const [accountId, platform] of [['acc_fb', 'facebook'], ['acc_ig', 'instagram']]) {
+    await schedulePost('good-key', null, { accountId, platform, text: 'A sketch.', mediaId: 'media_9', mediaType: 'video', tall: true, aiGenerated: true });
+    assert.equal(fake.state.scheduleCalls.at(-1).bulk.posts[0].accounts[0].ai_generated, true);
+  }
 });
