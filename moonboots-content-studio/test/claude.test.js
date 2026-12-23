@@ -7,6 +7,7 @@ import { askClaude, CLAUDE_MODELS } from '../server/claude.js';
 let fake;
 let lastRequest;
 let nextReply;
+let requests = 0;
 
 before(async () => {
   fake = http.createServer((req, res) => {
@@ -14,10 +15,12 @@ before(async () => {
     req.on('data', chunk => { body += chunk; });
     req.on('end', () => {
       lastRequest = { headers: req.headers, body: JSON.parse(body) };
+      requests += 1;
+      const reply = Array.isArray(nextReply) ? nextReply[Math.min(requests - 1, nextReply.length - 1)] : nextReply;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         id: 'msg_test', type: 'message', role: 'assistant', model: lastRequest.body.model,
-        usage: { input_tokens: 1, output_tokens: 1 }, ...nextReply,
+        usage: { input_tokens: 1, output_tokens: 1 }, ...reply,
       }));
     });
   });
@@ -44,7 +47,7 @@ test('reads only text blocks, even when the reply starts with thinking', async (
   const topic = await askClaude({ purpose: 'planning', prompt: 'Suggest a topic' });
   assert.equal(topic, 'Rainy Tuesday sessions that still work');
   assert.equal(lastRequest.body.model, CLAUDE_MODELS.planning);
-  assert.equal(lastRequest.body.model, 'claude-opus-5-5');
+  assert.equal(lastRequest.body.model, 'claude-opus-5-6');
 });
 
 test('drafting uses Sonnet with structured output, fallbacks and no thinking settings', async () => {
@@ -60,7 +63,7 @@ test('drafting uses Sonnet with structured output, fallbacks and no thinking set
   assert.deepEqual(posts, { linkedin: 'Post one', x: 'Post two' });
 
   const body = lastRequest.body;
-  assert.equal(body.model, 'claude-sonnet-5-5');
+  assert.equal(body.model, 'claude-sonnet-5-6');
   assert.equal(body.fallbacks, 'default');
   assert.equal(body.thinking, undefined);
   assert.equal(body.output_config.effort, 'medium');
@@ -72,4 +75,18 @@ test('drafting uses Sonnet with structured output, fallbacks and no thinking set
 test('a refusal becomes a clear error', async () => {
   nextReply = { stop_reason: 'refusal', content: [] };
   await assert.rejects(askClaude({ purpose: 'drafting', prompt: 'x' }), err => err.status === 422 && /declined/.test(err.message));
+});
+
+test('a reply that misses its schema (5.6 models) is asked for again, up to three tries in all', async () => {
+  const broken = { stop_reason: 'schema_enforcement_failed', content: [{ type: 'text', text: '{"headline": "Rai' }] };
+  const good = { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"headline": "Rainy Tuesdays"}' }] };
+  const schema = { type: 'object', properties: { headline: { type: 'string' } }, required: ['headline'], additionalProperties: false };
+  requests = 0;
+  nextReply = [broken, broken, good];
+  assert.deepEqual(await askClaude({ purpose: 'drafting', prompt: 'Write it', schema }), { headline: 'Rainy Tuesdays' });
+  assert.equal(requests, 3);
+  requests = 0;
+  nextReply = [broken];
+  await assert.rejects(askClaude({ purpose: 'drafting', prompt: 'Write it', schema }), /didn't match the expected format/);
+  assert.equal(requests, 3);
 });

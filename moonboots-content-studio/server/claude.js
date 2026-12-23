@@ -4,8 +4,8 @@ import Anthropic from '@anthropic-ai/sdk';
 // drafting: writing posts and image card headlines
 // planning: suggesting topics
 export const CLAUDE_MODELS = {
-  drafting: 'claude-sonnet-5-5',
-  planning: 'claude-opus-5-5',
+  drafting: 'claude-sonnet-5-6',
+  planning: 'claude-opus-5-6',
 };
 
 // These models always think before answering; effort sets how hard.
@@ -60,20 +60,29 @@ export async function askClaude({ purpose, system, prompt, schema, maxTokens = D
   const outputConfig = { effort: CLAUDE_EFFORT[purpose] };
   if (schema) outputConfig.format = { type: 'json_schema', schema };
 
+  const request = {
+    model: CLAUDE_MODELS[purpose],
+    max_tokens: maxTokens,
+    // If a safety check declines the request, Anthropic retries it on a suitable model
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    output_config: outputConfig,
+    ...(system ? { system } : {}),
+    messages: [{ role: 'user', content: prompt }],
+  };
   let response;
   try {
-    response = await client.beta.messages.create({
-      model: CLAUDE_MODELS[purpose],
-      max_tokens: maxTokens,
-      // If a safety check declines the request, Anthropic retries it on a suitable model
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: outputConfig,
-      ...(system ? { system } : {}),
-      messages: [{ role: 'user', content: prompt }],
-    });
+    response = await client.beta.messages.create(request);
+    // On the 5.6 models a reply that never matched its schema ends with
+    // stop_reason "schema_enforcement_failed". Asking again usually works.
+    for (let retry = 0; retry < 2 && response.stop_reason === 'schema_enforcement_failed'; retry++) {
+      response = await client.beta.messages.create(request);
+    }
   } catch (error) {
     throw friendlyError(error);
+  }
+  if (response.stop_reason === 'schema_enforcement_failed') {
+    throw new ClaudeError("Claude's reply didn't match the expected format. Try again.", 502);
   }
 
   if (response.stop_reason === 'refusal') {
