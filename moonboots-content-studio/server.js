@@ -509,7 +509,7 @@ app.post('/api/publish', async (req, res) => {
 
   try {
     const publerWorkspaceId = await publer.getPublerWorkspaceId(apiKey);
-    const accountId = await publer.resolveAccountId(apiKey, publerWorkspaceId, post.platform, secrets.platform_accounts?.[post.platform]);
+    const accountId = await publer.resolveAccountId(apiKey, publerWorkspaceId, post.platform, secrets.platform_accounts?.[post.platform], workspace.name);
     const mediaId = await publer.uploadMedia(apiKey, publerWorkspaceId, post.image);
     const text = prepareForPublishing(workspace, post);
 
@@ -1506,7 +1506,7 @@ app.get('/api/followers', async (req, res) => {
     const channels = [];
     for (const platform of ['instagram', 'facebook', 'tiktok', 'linkedin']) {
       try {
-        const accountId = await publer.resolveAccountId(secrets.publer_api_key, publerWorkspaceId, platform, secrets.platform_accounts?.[platform]);
+        const accountId = await publer.resolveAccountId(secrets.publer_api_key, publerWorkspaceId, platform, secrets.platform_accounts?.[platform], req.workspace.name);
         if (!accountId) { channels.push({ platform, followers: null, weekAgo: null, note: 'no account connected' }); continue; }
         const counts = await publer.getFollowers(secrets.publer_api_key, publerWorkspaceId, accountId, { from: day(7), to: day(0) });
         channels.push({ platform, followers: counts.now, weekAgo: counts.before });

@@ -157,30 +157,35 @@ export async function listAccounts(apiKey) {
 const BRAND_TYPES = new Set(['in_page', 'fb_page', 'ig_business', 'ig_creator']);
 const PERSONAL_TYPES = new Set(['in_profile', 'ig_personal']);
 
+const plainName = name => String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
 /**
- * Pure: the account to post to when none is chosen in Settings. A brand page
- * first; never someone's personal LinkedIn profile or Instagram, which must
- * be chosen on purpose. Settings are lost when the store has no volume, and
- * the first LinkedIn account Publer lists can be the owner's profile.
+ * Pure: the account to post to when none is chosen in Settings. It must carry
+ * the brand's own name, and never be someone's personal LinkedIn profile or
+ * Instagram. One Publer login can hold several brands: on 23 December 2026 a
+ * Touchline post went out on the MoonBoots LinkedIn page, connected an hour
+ * earlier and listed first. No match means no post, never the next page along.
  */
-export function defaultAccount(accounts, platform) {
-  const matches = accounts.filter(a => a.platform === platform);
-  return matches.find(a => BRAND_TYPES.has(a.type))
-    || matches.find(a => !PERSONAL_TYPES.has(a.type))
-    || null;
+export function defaultAccount(accounts, platform, brand) {
+  const wanted = plainName(brand);
+  if (!wanted) return null;
+  const ours = accounts.filter(a => a.platform === platform && !PERSONAL_TYPES.has(a.type));
+  const exact = ours.filter(a => plainName(a.name) === wanted);
+  const matches = exact.length ? exact : ours.filter(a => plainName(a.name).startsWith(wanted));
+  return matches.find(a => BRAND_TYPES.has(a.type)) || matches[0] || null;
 }
 
-// The account chosen in Settings for this platform, or the brand account that matches
-export async function resolveAccountId(apiKey, publerWorkspaceId, platform, chosenAccountId) {
+// The account chosen in Settings for this platform, or the one carrying the brand's name
+export async function resolveAccountId(apiKey, publerWorkspaceId, platform, chosenAccountId, brand) {
   if (chosenAccountId) return String(chosenAccountId);
   const raw = await request(apiKey, '/accounts', { workspaceId: publerWorkspaceId });
   const accounts = (Array.isArray(raw) ? raw : []).map(normaliseAccount);
-  const match = defaultAccount(accounts, platform);
+  const match = defaultAccount(accounts, platform, brand);
   if (!match) {
-    const personal = accounts.find(a => a.platform === platform);
+    const others = accounts.filter(a => a.platform === platform).map(a => a.name);
     throw new PublerError(
-      personal
-        ? `The only ${platform} account in Publer is a personal one (${personal.name}). Choose it in Content Studio Settings if posts should go there, or connect the brand's page in Publer.`
+      others.length
+        ? `No ${platform} account in Publer is named ${brand || 'after this brand'} (found: ${others.join(', ')}), so nothing was posted. Choose the right one in Content Studio Settings, or connect the brand's page in Publer.`
         : `No ${platform} account is connected in Publer. Connect it in Publer, then choose it in Content Studio Settings.`,
       { status: 400, code: 'no_account' },
     );

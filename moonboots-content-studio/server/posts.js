@@ -297,7 +297,7 @@ export function createPostService({ store, getWorkspaceById, getWorkspaceSecrets
       if (!workspace) throw new PostError('Workspace not found', 404);
       if (typeof post.content !== 'string' || !post.content.trim()) throw new PostError('This post has no text.');
       ctx = await publerContext(workspace);
-      accountId = await publer.resolveAccountId(ctx.apiKey, ctx.publerWorkspaceId, post.platform, ctx.platformAccounts[post.platform]);
+      accountId = await publer.resolveAccountId(ctx.apiKey, ctx.publerWorkspaceId, post.platform, ctx.platformAccounts[post.platform], workspace.name);
       if (post.video_id) {
         const clip = videos ? await videos.read(post.video_id) : null;
         if (!clip) throw new PostError('The video for this post is missing.');
