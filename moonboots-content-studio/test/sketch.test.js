@@ -30,7 +30,7 @@ test('a sketch needs 2 to 4 scenes from the library, short words and nothing the
   assert.equal(spec.title, 'Sunday, 8:45am');
   assert.equal(spec.signoff.line, "Grassroots football. We wouldn't swap it.");
   assert.equal(spec.signoff.say, spec.signoff.line);
-  assert.equal(spec.music, Object.keys(MUSIC)[0]);
+  assert.ok(MUSIC[spec.music]);
   assert.throws(() => validateSketch({ scenes: SCENES.slice(0, 1) }), /2 to 4 scenes/);
   assert.throws(() => validateSketch({ scenes: [SCENES[0], { ...SCENES[1], clip: 'drone-shot' }] }), /Unknown clip "drone-shot"/);
   assert.throws(() => validateSketch({ scenes: [SCENES[0], { ...SCENES[0] }] }), /each clip once/);
@@ -97,4 +97,12 @@ test('stray web code in a script is never spoken or shown', async () => {
   ] });
   assert.equal(spec.scenes[0].say, 'Heavy.');
   assert.equal(spec.scenes[0].heading, 'The goal.');
+});
+
+test('music varies between sketches, and one sketch always gets the same', async () => {
+  const { pickMusic } = await import('../server/sketch.js');
+  const beds = ['a', 'b', 'c', 'd'];
+  const picks = Array.from({ length: 40 }, (_, i) => pickMusic(`Sketch number ${i}`, beds));
+  assert.equal(new Set(picks).size, 4, 'every bed gets used');
+  assert.equal(pickMusic('The cone bag.', beds), pickMusic('The cone bag.', beds));
 });

@@ -36,6 +36,13 @@ export const quietFilter = gain => `volume=${gain}dB`;
 
 const tidy = text => String(text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
+/** A music bed picked from the sketch's own words, so sketches vary but one sketch always gets the same. Pure. */
+export function pickMusic(text, beds = Object.keys(MUSIC)) {
+  let hash = 0;
+  for (const c of String(text || '')) hash = (hash * 33 + c.charCodeAt(0)) >>> 0;
+  return beds[hash % beds.length];
+}
+
 /** Check a sketch. Pure. Returns the cleaned spec or throws. */
 export function validateSketch({ platform = 'instagram', title, scenes, signoff, music, voice } = {}) {
   const list = (Array.isArray(scenes) ? scenes : []).map(s => ({ clip: tidy(s?.clip), heading: tidy(s?.heading), say: tidy(s?.say) }));
@@ -53,7 +60,7 @@ export function validateSketch({ platform = 'instagram', title, scenes, signoff,
   if (words.some(w => /https?:\/\/|www\.|#\w/i.test(w))) throw new VideoError('Links and hashtags belong in the post, not the video');
   const problems = words.flatMap(text => checkContent('touchline', text));
   if (problems.length) throw new VideoError(`Not allowed in a video: ${problems.map(p => p.message).join('; ')}`);
-  const bed = MUSIC[music] ? music : Object.keys(MUSIC)[0];
+  const bed = MUSIC[music] ? music : pickMusic(list.map(s => s.say).join(' '));
   return { kind: 'sketch', platform, title: eyebrow, scenes: list, signoff: end, music: bed, voice: VOICES[voice] ? voice : null };
 }
 
