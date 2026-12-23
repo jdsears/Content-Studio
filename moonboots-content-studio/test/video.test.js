@@ -195,11 +195,18 @@ test('with no account chosen, posts go to the brand page and never default to a 
   const { defaultAccount } = await import('../server/publer.js');
   const profile = { id: 'p1', platform: 'linkedin', type: 'in_profile', name: 'John' };
   const page = { id: 'pg1', platform: 'linkedin', type: 'in_page', name: 'Touchline' };
-  assert.equal(defaultAccount([profile, page], 'linkedin').id, 'pg1', 'the page, even when Publer lists the profile first');
-  assert.equal(defaultAccount([profile], 'linkedin'), null, 'a personal profile must be chosen on purpose');
-  assert.equal(defaultAccount([{ id: 'f1', platform: 'facebook', type: 'fb_page' }], 'facebook').id, 'f1');
-  assert.equal(defaultAccount([{ id: 'x1', platform: 'x', type: 'twitter' }], 'x').id, 'x1');
-  assert.equal(defaultAccount([], 'facebook'), null);
+  const other = { id: 'mb1', platform: 'linkedin', type: 'in_page', name: 'moonboots Consultancy' };
+  const pick = (accounts, platform, brand = 'Touchline') => defaultAccount(accounts, platform, brand)?.id ?? null;
+  assert.equal(pick([profile, page], 'linkedin'), 'pg1', 'the page, even when Publer lists the profile first');
+  assert.equal(pick([profile], 'linkedin'), null, 'a personal profile must be chosen on purpose');
+  assert.equal(pick([profile, other, page], 'linkedin'), 'pg1', "never another brand's page, even when it is listed first");
+  assert.equal(pick([profile, other, page], 'linkedin', 'MoonBoots'), 'mb1');
+  assert.equal(pick([other], 'linkedin'), null, "no post rather than another brand's page");
+  assert.equal(pick([page], 'linkedin', undefined), 'pg1');
+  assert.equal(defaultAccount([page], 'linkedin'), null, 'no brand name, no guess');
+  assert.equal(pick([{ id: 'f1', platform: 'facebook', type: 'fb_page', name: 'Touchline.xyz' }], 'facebook'), 'f1');
+  assert.equal(pick([{ id: 'x1', platform: 'x', type: 'twitter', name: 'Touchline' }], 'x'), 'x1');
+  assert.equal(pick([], 'facebook'), null);
 });
 
 // ============ REELS WITH A VOICE ============
